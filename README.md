@@ -1,6 +1,6 @@
 # DataSecure – AI/ML Security Scanner
 
-
+![DataSecure](https://github.com/akashgtub/DataSecure/blob/main/DataSecure%20AI%20Security%20Banner.png)
 ## 1. The Problem with AI/ML Security Today
 
 Artificial Intelligence and Machine Learning systems introduce security risks beyond traditional application vulnerabilities.
