@@ -260,3 +260,48 @@ def test_action_output_injection_and_path_hardening(tmp_path):
 
     proc_no_gh = _run_action({"INPUT_SCAN_PATH": str(clean_dir)})
     assert proc_no_gh.returncode == 0
+
+
+def test_write_github_outputs_direct_defense_in_depth(tmp_path):
+    import importlib.util
+    import pytest
+
+    spec = importlib.util.spec_from_file_location("run_datasecure_action", ACTION_RUNNER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    summary = {
+        "scanned_targets": 1,
+        "total_findings": 0,
+        "critical_count": 0,
+        "high_count": 0,
+        "medium_count": 0,
+        "low_count": 0,
+        "info_count": 0,
+    }
+
+    for idx, bad_path in enumerate(["report.html\nfindings-count=999", "report.html\rfindings-count=999"]):
+        gh_out = tmp_path / f"direct_bad_{idx}.txt"
+        with pytest.raises(ValueError, match="newline"):
+            mod._write_github_outputs(
+                github_output=str(gh_out),
+                github_summary=None,
+                summary=summary,
+                exit_code=0,
+                report_path=bad_path,
+                threshold="high",
+            )
+        assert not gh_out.exists()
+
+    gh_out_ok = tmp_path / "direct_ok.txt"
+    mod._write_github_outputs(
+        github_output=str(gh_out_ok),
+        github_summary=None,
+        summary=summary,
+        exit_code=0,
+        report_path="reports/scan.html",
+        threshold="high",
+    )
+    content = gh_out_ok.read_text(encoding="utf-8")
+    assert "report-path=reports/scan.html\n" in content
+    assert "exit-code=0\n" in content
