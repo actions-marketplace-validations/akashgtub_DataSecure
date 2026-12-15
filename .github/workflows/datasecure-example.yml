@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
 
       - name: Run DataSecure AI Security Scanner
-        uses: akashgtub/DataSecure@v1
+        uses: ./
         with:
           scan-path: "."
           fail-on: "high"
