@@ -77,6 +77,8 @@ def _write_github_outputs(
     threshold: str,
 ) -> None:
     if github_output:
+        if "\n" in report_path or "\r" in report_path:
+            raise ValueError("Invalid report_path: newline characters are not allowed.")
         with open(github_output, "a", encoding="utf-8") as fh:
             fh.write(f"exit-code={exit_code}\n")
             fh.write(f"findings-count={summary.get('total_findings', 0)}\n")
@@ -120,6 +122,15 @@ def main() -> int:
     dataset_input = os.environ.get("INPUT_DATASET", "").strip()
     model_input = os.environ.get("INPUT_MODEL", "").strip()
     exclude_dirs_raw = os.environ.get("INPUT_EXCLUDE_DIRS", "").strip()
+
+    if "\n" in output_path or "\r" in output_path:
+        return _fail_usage("Invalid 'output' path: newline characters are not allowed.", github_output)
+    if output_path:
+        out_candidate = Path(output_path)
+        if ".." in out_candidate.parts:
+            return _fail_usage("Invalid 'output' path: parent directory traversal ('..') is not allowed.", github_output)
+        if out_candidate.is_symlink():
+            return _fail_usage("Invalid 'output' path: symlink targets are not allowed.", github_output)
 
     llm_flag = _parse_bool(os.environ.get("INPUT_LLM", "false"), "llm")
     quiet_flag = _parse_bool(os.environ.get("INPUT_QUIET", "false"), "quiet")

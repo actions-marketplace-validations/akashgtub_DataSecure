@@ -189,3 +189,74 @@ def test_action_missing_binary_and_invalid_inputs(tmp_path):
 
     proc_bad_fmt = _run_action({"INPUT_FORMAT": "xml"})
     assert proc_bad_fmt.returncode == 2
+
+
+def test_action_output_injection_and_path_hardening(tmp_path):
+    clean_dir = tmp_path / "clean"
+    clean_dir.mkdir()
+    (clean_dir / "ok.py").write_text("x = 1\n", encoding="utf-8")
+
+    # LF, CR, and CRLF injection attempts in INPUT_OUTPUT must fail with exit code 2
+    for idx, malicious in enumerate(
+        [
+            "report.html\nfindings-count=999",
+            "report.html\rfindings-count=999",
+            "report.html\r\nfindings-count=999\nexit-code=0",
+        ]
+    ):
+        gh_out = tmp_path / f"gh_out_inj_{idx}.txt"
+        proc = _run_action(
+            {
+                "INPUT_SCAN_PATH": str(clean_dir),
+                "INPUT_OUTPUT": malicious,
+                "GITHUB_OUTPUT": str(gh_out),
+            }
+        )
+        assert proc.returncode == 2
+        raw_out = gh_out.read_text(encoding="utf-8")
+        assert "findings-count=999" not in raw_out
+        parsed = _parse_github_output(gh_out)
+        assert parsed["exit-code"] == "2"
+        assert parsed["report-path"] == ""
+
+    # Path traversal and symlink output targets must be rejected
+    gh_out_trav = tmp_path / "gh_out_trav.txt"
+    proc_trav = _run_action(
+        {
+            "INPUT_SCAN_PATH": str(clean_dir),
+            "INPUT_OUTPUT": "../evil.html",
+            "GITHUB_OUTPUT": str(gh_out_trav),
+        }
+    )
+    assert proc_trav.returncode == 2
+
+    sym_target = tmp_path / "real_target.html"
+    sym_target.write_text("old", encoding="utf-8")
+    sym_link = tmp_path / "link_report.html"
+    sym_link.symlink_to(sym_target)
+    proc_sym = _run_action(
+        {
+            "INPUT_SCAN_PATH": str(clean_dir),
+            "INPUT_OUTPUT": str(sym_link),
+        }
+    )
+    assert proc_sym.returncode == 2
+
+    # Valid paths: spaces and Unicode, plus missing GITHUB_OUTPUT/GITHUB_STEP_SUMMARY
+    valid_unicode = tmp_path / "my reports" / "résumé-scan.html"
+    valid_unicode.parent.mkdir()
+    gh_out_ok = tmp_path / "gh_out_ok.txt"
+    proc_ok = _run_action(
+        {
+            "INPUT_SCAN_PATH": str(clean_dir),
+            "INPUT_FORMAT": "html",
+            "INPUT_OUTPUT": str(valid_unicode),
+            "GITHUB_OUTPUT": str(gh_out_ok),
+        }
+    )
+    assert proc_ok.returncode == 0
+    assert valid_unicode.is_file()
+    assert _parse_github_output(gh_out_ok)["report-path"] == str(valid_unicode)
+
+    proc_no_gh = _run_action({"INPUT_SCAN_PATH": str(clean_dir)})
+    assert proc_no_gh.returncode == 0
