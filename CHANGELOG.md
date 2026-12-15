@@ -2,7 +2,7 @@
 
 All notable changes to DataSecure will be documented in this file.
 
-## [0.1.0] - Unreleased (Release Candidate)
+## [1.0.0] - Unreleased (Release Candidate)
 
 ### Added
 - **CLI & Reporting (`datasecure`):** `scan`, `report`, and `version` commands with plain-text console, JSON, and XSS-escaped HTML outputs, secret redaction (`redact_secrets: true`), and threshold-based exit codes (`0`, `1`, `2`).

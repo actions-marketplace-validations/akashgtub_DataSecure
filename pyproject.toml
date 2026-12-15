@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "datasecure"
-version = "0.1.0"
+version = "1.0.0"
 description = "AI Security Scanning Tool for datasets, models, code, and configurations."
 readme = "README.md"
 license = { file = "LICENSE" }
