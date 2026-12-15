@@ -4,7 +4,9 @@ import csv
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Set
+import stat
+import sys
+from typing import Any, Dict, List, Optional, Set
 
 from datasecure.configuration.config import DataSecureConfig
 from datasecure.core.models import Finding, Severity
@@ -41,11 +43,17 @@ class DatasetScanner(BaseScanner):
         if not config.dataset.enabled:
             return []
 
-        if not path.exists():
+        try:
+            st = path.stat()
+        except OSError:
+            return []
+
+        if not stat.S_ISREG(st.st_mode):
             return []
 
         # Check file size safety
-        if not self.is_file_size_safe(path, max_mb=config.max_file_size_mb):
+        max_bytes = config.max_file_size_mb * 1024 * 1024
+        if st.st_size > max_bytes:
             return [
                 Finding(
                     id="DS-DATA-000",
@@ -54,7 +62,7 @@ class DatasetScanner(BaseScanner):
                     category=self.category,
                     file_path=str(path),
                     explanation=(
-                        f"File size ({path.stat().st_size / (1024*1024):.1f} MB) exceeds "
+                        f"File size ({st.st_size / (1024*1024):.1f} MB) exceeds "
                         f"configured limit of {config.max_file_size_mb} MB."
                     ),
                     remediation="Increase max_file_size_mb in .datasecure.yml or chunk the dataset.",
@@ -86,6 +94,7 @@ class DatasetScanner(BaseScanner):
         findings: List[Finding] = []
 
         # 1. Secret & Credential Checks
+        matched_secret_values: List[str] = []
         if config.dataset.check_secrets:
             for rule_name, (pattern, expl, rem) in SECRET_PATTERNS.items():
                 rule_id = f"DS-DATA-SEC-{rule_name.replace(' ', '_').upper()}"
@@ -94,6 +103,7 @@ class DatasetScanner(BaseScanner):
 
                 for match in pattern.finditer(text):
                     raw_val = match.group(1) if match.groups() else match.group(0)
+                    matched_secret_values.append(raw_val)
                     evidence = redact_sensitive_value(raw_val) if config.redact_secrets else raw_val
                     findings.append(
                         Finding(
@@ -119,6 +129,8 @@ class DatasetScanner(BaseScanner):
                 high_entropy_tokens = detect_high_entropy_strings(text)
                 for token in high_entropy_tokens:
                     # Ignore if token was already flagged as a known formatted secret
+                    if any(token == sec or token in sec or sec in token for sec in matched_secret_values):
+                        continue
                     evidence = redact_sensitive_value(token) if config.redact_secrets else token
                     findings.append(
                         Finding(
@@ -176,8 +188,12 @@ class DatasetScanner(BaseScanner):
         unicode_rule_id = "DS-DATA-004"
         if findings_counter.get(unicode_rule_id, 0) < self.MAX_FINDINGS_PER_RULE:
             anomalies = find_suspicious_unicode(text)
+            if line_num == 1:
+                anomalies = [a for a in anomalies if not (a[0] == "U+FEFF" and a[2] == 0)]
             if anomalies:
-                char_hex, desc, col_idx = anomalies[0]
+                # Prioritize higher-severity bidirectional overrides over invisible spacers
+                selected = next((a for a in anomalies if "override" in a[1]), anomalies[0])
+                char_hex, desc, col_idx = selected
                 findings.append(
                     Finding(
                         id="DS-DATA-004",
@@ -241,7 +257,8 @@ class DatasetScanner(BaseScanner):
         expected_cols: Optional[int] = None
 #try to open the file
         try:
-            with open(path, "r", encoding="utf-8", errors="replace", newline="") as f:
+            csv.field_size_limit(min(sys.maxsize, 10 * 1024 * 1024))
+            with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as f:
                 reader = csv.reader(f, delimiter=delimiter)
                 for line_idx, row in enumerate(reader, start=1):
                     if line_idx > config.dataset.max_rows_to_sample:
@@ -251,9 +268,9 @@ class DatasetScanner(BaseScanner):
                         continue
 
                     # Header column count establishment
-                    if line_idx == 1:
+                    if expected_cols is None:
                         expected_cols = len(row)
-                    elif expected_cols is not None and len(row) != expected_cols:
+                    elif len(row) != expected_cols:
                         # Malformed entry check
                         malformed_id = "DS-DATA-006"
                         if findings_counter.get(malformed_id, 0) < self.MAX_FINDINGS_PER_RULE:
@@ -330,12 +347,14 @@ class DatasetScanner(BaseScanner):
         duplicate_count = 0
 
         try:
-            with open(path, "r", encoding="utf-8", errors="replace") as f:
+            with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
                 for line_idx, raw_line in enumerate(f, start=1):
                     if line_idx > config.dataset.max_rows_to_sample:
                         break
 
                     line_stripped = raw_line.strip()
+                    if line_idx == 1:
+                        line_stripped = line_stripped.lstrip("\ufeff")
                     if not line_stripped:
                         continue
 
@@ -375,9 +394,11 @@ class DatasetScanner(BaseScanner):
                         else:
                             seen_hashes.add(line_hash)
 
-                    # Text scan
+                    # Text scan across decoded JSON structure so escaped chars and JSON key-value secrets are caught
+                    decoded_strings = self._extract_json_strings(data, max_items=1000)
+                    text_to_scan = "\n".join(decoded_strings) if decoded_strings else line_stripped
                     findings.extend(
-                        self._scan_text_content(line_stripped, path, line_idx, config, findings_counter)
+                        self._scan_text_content(text_to_scan, path, line_idx, config, findings_counter)
                     )
 
         except Exception as e:
@@ -417,7 +438,7 @@ class DatasetScanner(BaseScanner):
         findings_counter: Dict[str, int] = {}
 
         try:
-            with open(path, "r", encoding="utf-8", errors="replace") as f:
+            with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
                 content = f.read()
 
             try:
@@ -472,23 +493,10 @@ class DatasetScanner(BaseScanner):
                         )
                     )
 
-            # Inspect strings extracted from JSON structure
-            def extract_strings(obj: Any) -> List[str]:
-                strings = []
-                if isinstance(obj, str):
-                    strings.append(obj)
-                elif isinstance(obj, dict):
-                    for k, v in obj.items():
-                        if isinstance(k, str):
-                            strings.append(k)
-                        strings.extend(extract_strings(v))
-                elif isinstance(obj, list):
-                    for item in obj:
-                        strings.extend(extract_strings(item))
-                return strings
-
-            all_strings = extract_strings(parsed)
-            for idx, text in enumerate(all_strings[: config.dataset.max_rows_to_sample], start=1):
+            # Inspect strings extracted iteratively from JSON structure (bounded by max_rows_to_sample)
+            max_items = config.dataset.max_rows_to_sample
+            extracted_strings = self._extract_json_strings(parsed, max_items=max_items)
+            for idx, text in enumerate(extracted_strings[:max_items], start=1):
                 findings.extend(
                     self._scan_text_content(text, path, idx, config, findings_counter)
                 )
@@ -509,6 +517,28 @@ class DatasetScanner(BaseScanner):
 
         return findings
 
+    def _extract_json_strings(self, obj: Any, max_items: int) -> List[str]:
+        """Iteratively extract strings and scalar key-value pairs from decoded JSON."""
+        extracted_strings: List[str] = []
+        stack: List[Any] = [obj]
+        while stack and len(extracted_strings) < max_items:
+            curr = stack.pop()
+            if isinstance(curr, str):
+                extracted_strings.append(curr)
+            elif isinstance(curr, dict):
+                for k, v in reversed(list(curr.items())):
+                    if isinstance(k, str):
+                        if isinstance(v, (str, int, float, bool)):
+                            extracted_strings.append(f"{k}: {v}")
+                        else:
+                            extracted_strings.append(k)
+                    if isinstance(v, (dict, list)) or (isinstance(v, str) and not isinstance(k, str)):
+                        stack.append(v)
+            elif isinstance(curr, list):
+                for item in reversed(curr):
+                    stack.append(item)
+        return extracted_strings
+
     def _scan_txt(self, path: Path, config: DataSecureConfig) -> List[Finding]:
         """Stream and inspect plain text dataset line by line."""
         findings: List[Finding] = []
@@ -517,7 +547,7 @@ class DatasetScanner(BaseScanner):
         duplicate_count = 0
 
         try:
-            with open(path, "r", encoding="utf-8", errors="replace") as f:
+            with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
                 for line_idx, line in enumerate(f, start=1):
                     if line_idx > config.dataset.max_rows_to_sample:
                         break

@@ -1,7 +1,10 @@
 """Static AST-based Source Code Security Scanner for AI/ML projects."""
 
 import ast
+import io
 from pathlib import Path
+import stat
+import tokenize
 from typing import List
 
 from datasecure.configuration.config import DataSecureConfig
@@ -31,11 +34,17 @@ class SourceCodeScanner(BaseScanner):
         if not config.source_code.enabled:
             return []
 
-        if not path.exists():
+        try:
+            st = path.stat()
+        except OSError:
+            return []
+
+        if not stat.S_ISREG(st.st_mode):
             return []
 
         # Enforce file size boundary check
-        if not self.is_file_size_safe(path, max_mb=config.max_file_size_mb):
+        max_bytes = config.max_file_size_mb * 1024 * 1024
+        if st.st_size > max_bytes:
             return [
                 Finding(
                     id="DS-SRC-000",
@@ -44,7 +53,7 @@ class SourceCodeScanner(BaseScanner):
                     category=self.category,
                     file_path=str(path),
                     explanation=(
-                        f"Source file size ({path.stat().st_size / (1024*1024):.1f} MB) exceeds "
+                        f"Source file size ({st.st_size / (1024*1024):.1f} MB) exceeds "
                         f"configured limit of {config.max_file_size_mb} MB."
                     ),
                     remediation="Increase max_file_size_mb or inspect file manually.",
@@ -53,8 +62,9 @@ class SourceCodeScanner(BaseScanner):
             ]
 
         try:
-            with open(path, "r", encoding="utf-8", errors="replace") as f:
-                source_code = f.read()
+            raw_bytes = path.read_bytes()
+            encoding, _ = tokenize.detect_encoding(io.BytesIO(raw_bytes).readline)
+            source_code = raw_bytes.decode(encoding, errors="replace")
         except Exception as e:
             return [
                 Finding(
@@ -71,9 +81,13 @@ class SourceCodeScanner(BaseScanner):
 
         source_lines = source_code.splitlines()
 
-        # Parse AST without executing any code
+        # Parse AST and run visitor without executing any code
         try:
-            tree = ast.parse(source_code, filename=str(path))
+            tree = ast.parse(raw_bytes, filename=str(path))
+            visitor = SourceCodeSecurityVisitor(path, source_lines, config)
+            visitor.scan_line_based_secrets()
+            visitor.visit(tree)
+            return visitor.findings
         except SyntaxError as e:
             return [
                 Finding(
@@ -89,9 +103,17 @@ class SourceCodeScanner(BaseScanner):
                     is_heuristic=False,
                 )
             ]
-
-        visitor = SourceCodeSecurityVisitor(path, source_lines, config)
-        visitor.scan_line_based_secrets()
-        visitor.visit(tree)
-        return visitor.findings
+        except (RecursionError, ValueError) as e:
+            return [
+                Finding(
+                    id="DS-SRC-009",
+                    name="AST Complexity Limit Exceeded in Python Source",
+                    severity=Severity.LOW,
+                    category=self.category,
+                    file_path=str(path),
+                    explanation=f"Could not complete AST inspection due to structural complexity: {e}",
+                    remediation="Simplify deeply nested expressions or inspect the file manually.",
+                    is_heuristic=True,
+                )
+            ]
 

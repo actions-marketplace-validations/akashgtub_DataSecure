@@ -17,7 +17,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
 
     steps:
       - name: Checkout repository
@@ -30,15 +30,10 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install hash-pinned dependencies
+      - name: Install hash-pinned test dependencies
         run: |
-          python -m pip install --no-cache-dir --require-hashes -r requirements-ci.lock
+          python -m pip install --no-cache-dir --require-hashes -r requirements-test.lock
           python -m pip install --no-cache-dir --no-build-isolation --no-deps -e .
-
-      - name: Audit dependencies with pip-audit
-        run: |
-          pip-audit --strict --desc --require-hashes -r requirements-ci.lock --disable-pip
-          pip-audit --skip-editable --desc
 
       - name: Run unit and integration tests
         run: pytest -v
@@ -53,12 +48,7 @@ jobs:
             datasecure report --input datasecure-report.json --format html --output datasecure-report.html
           fi
 
-      - name: Generate and validate CycloneDX SBOM
-        if: ${{ !cancelled() }}
-        run: |
-          cyclonedx-py environment "$(which python)" --pyproject pyproject.toml --of JSON --validate -o datasecure-sbom.cdx.json
-
-      - name: Upload security reports and SBOM
+      - name: Upload security reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -66,6 +56,44 @@ jobs:
           path: |
             datasecure-report.json
             datasecure-report.html
-            datasecure-sbom.cdx.json
           retention-days: 14
           if-no-files-found: ignore
+
+  security-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install hash-pinned audit and SBOM dependencies
+        run: |
+          python -m pip install --no-cache-dir --require-hashes -r requirements-audit.lock
+          python -m pip install --no-cache-dir --no-build-isolation --no-deps -e .
+
+      - name: Audit dependencies with pip-audit
+        run: |
+          pip-audit --strict --desc --require-hashes -r requirements-test.lock --disable-pip
+          pip-audit --strict --desc --require-hashes -r requirements-audit.lock --disable-pip
+          pip-audit --skip-editable --desc
+
+      - name: Generate and validate CycloneDX SBOM
+        run: |
+          cyclonedx-py environment "$(which python)" --pyproject pyproject.toml --of JSON --validate -o datasecure-sbom.cdx.json
+
+      - name: Upload CycloneDX SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: datasecure-sbom
+          path: datasecure-sbom.cdx.json
+          retention-days: 14

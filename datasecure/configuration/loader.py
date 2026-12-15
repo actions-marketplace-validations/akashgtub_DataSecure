@@ -27,6 +27,7 @@ def load_config(config_path: Optional[Path] = None, base_dir: Optional[Path] = N
         Validated DataSecureConfig instance.
     """
     target_path: Optional[Path] = None
+    auto_discovered = False
 
     if config_path:
         target_path = Path(config_path)
@@ -36,8 +37,9 @@ def load_config(config_path: Optional[Path] = None, base_dir: Optional[Path] = N
         base = Path(base_dir)
         for fname in CONFIG_FILENAMES:
             candidate = base / fname
-            if candidate.is_file():
+            if candidate.is_file() and not candidate.is_symlink():
                 target_path = candidate
+                auto_discovered = True
                 break
 
     if target_path is None:
@@ -45,10 +47,16 @@ def load_config(config_path: Optional[Path] = None, base_dir: Optional[Path] = N
 
     try:
         with open(target_path, "r", encoding="utf-8") as f:
-            raw_data = yaml.safe_load(f) or {}
+            loaded = yaml.safe_load(f)
+        raw_data = {} if loaded is None else loaded
         if not isinstance(raw_data, dict):
             raise ConfigurationError(f"Configuration file {target_path} must be a valid YAML mapping.")
-        return DataSecureConfig.model_validate(raw_data)
+        cfg = DataSecureConfig.model_validate(raw_data)
+        if auto_discovered:
+            # Never auto-run outbound HTTP probes or read arbitrary env vars from untrusted repo configs.
+            cfg.llm.endpoint_url = None
+            cfg.llm.api_key_env = None
+        return cfg
     except yaml.YAMLError as e:
         raise ConfigurationError(f"Error parsing YAML from {target_path}: {e}") from e
     except Exception as e:

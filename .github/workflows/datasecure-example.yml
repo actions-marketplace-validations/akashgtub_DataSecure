@@ -1,0 +1,36 @@
+name: DataSecure Example Scan
+
+on:
+  pull_request:
+  push:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  datasecure-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run DataSecure AI Security Scanner
+        uses: akashgtub/DataSecure@v1
+        with:
+          scan-path: "."
+          fail-on: "high"
+          format: "html"
+          output: "datasecure-report.html"
+
+      - name: Upload scan report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: datasecure-example-report
+          path: datasecure-report.html
+          retention-days: 14
+          if-no-files-found: ignore

@@ -41,7 +41,7 @@ SECRET_PATTERNS: Dict[str, Tuple[re.Pattern, str, str]] = {
 # Pre-compiled regex patterns for PII
 PII_PATTERNS: Dict[str, Tuple[re.Pattern, str, str]] = {
     "Email Address": (
-        re.compile(r"\b[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+\b"),
+        re.compile(r"(?<![a-zA-Z0-9_.+-])[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+\b"),
         "Personal email address detected in dataset.",
         "Anonymize or remove personal identifiable email addresses before training or publishing.",
     ),
@@ -144,8 +144,11 @@ def luhn_checksum_valid(number_str: str) -> bool:
 def detect_high_entropy_strings(text: str, min_len: int = 24, max_len: int = 80, threshold: float = 4.5) -> List[str]:
     """Identify candidate high-entropy tokens that may represent raw secrets or hashes."""
     candidates: List[str] = []
-    # Tokenize words containing alphanumeric, hyphen, underscore
-    tokens = re.findall(r"\b[A-Za-z0-9_\-\+/=]{24,80}\b", text)
+    if min_len < 1 or max_len < min_len:
+        return candidates
+    # Tokenize words containing alphanumeric, hyphen, underscore, +, /, = without \b truncation on symbols
+    pattern = re.compile(rf"(?<![A-Za-z0-9_\-\+/=])[A-Za-z0-9_\-\+/=]{{{min_len},{max_len}}}(?![A-Za-z0-9_\-\+/=])")
+    tokens = pattern.findall(text)
     for token in tokens:
         # Ignore common base64 padding or monotonous strings
         if len(set(token)) < 8:

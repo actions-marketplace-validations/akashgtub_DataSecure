@@ -23,6 +23,19 @@ LLM_CONFIG_INDICATOR_KEYS = {
     "dangerously_allow_code_execution",
     "allow_code_execution",
     "human_input_mode",
+    "auto_approve",
+    "sandbox",
+    "disable_sandbox",
+    "moderation",
+    "content_filter",
+    "enable_guardrails",
+    "safety_check",
+    "safety_filter",
+    "instructions",
+    "developer",
+    "endpoint",
+    "api_key",
+    "system",
     "llm",
     "llm_config",
     "openai",
@@ -235,7 +248,7 @@ _BEARER_TOKEN_PATTERN: Pattern[str] = re.compile(
 )
 
 _KV_CREDENTIAL_PATTERN: Pattern[str] = re.compile(
-    r"(?i)\b(password|passwd|pwd|passphrase|secret|client_secret|api_key|apikey|api_token|access_token|auth_token|refresh_token|private_key|token)\s*([:=])\s*(['\"]?)([^\s,'\"&;]{4,})(\3)"
+    r"(?i)\b(password|passwd|pwd|passphrase|secret|client_secret|api_key|api-key|x-api-key|apikey|api_token|access_token|auth_token|refresh_token|private_key|token)\s*([:=])\s*(['\"]?)([^\s,'\"&;]{4,})(\3)"
 )
 
 _NL_PASSWORD_PATTERN: Pattern[str] = re.compile(

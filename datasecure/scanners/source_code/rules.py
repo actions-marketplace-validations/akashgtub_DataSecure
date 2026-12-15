@@ -11,8 +11,8 @@ from datasecure.scanners.dataset.rules import redact_sensitive_value
 
 # Regex patterns for AI provider API keys & credentials in source code
 AI_KEY_PATTERNS = [
-    (re.compile(r"\b(sk-[a-zA-Z0-9_-]{20,})\b"), "OpenAI API Key"),
     (re.compile(r"\b(sk-ant-[a-zA-Z0-9_-]{20,})\b"), "Anthropic API Key"),
+    (re.compile(r"\b(sk-(?!ant-)[a-zA-Z0-9_-]{20,})\b"), "OpenAI API Key"),
     (re.compile(r"\b(AKIA[0-9A-Z]{16})\b"), "AWS Access Key"),
     (re.compile(r"\b(hf_[a-zA-Z0-9]{34,})\b"), "Hugging Face Access Token"),
     (re.compile(r"\b(gh[pousr]_[A-Za-z0-9_]{36,})\b"), "GitHub Token"),
@@ -125,18 +125,23 @@ class SourceCodeSecurityVisitor(ast.NodeVisitor):
         self._seen_findings: Set[Tuple[str, Optional[int]]] = set()
         # Lexical scope stack mapping local identifier -> canonical import path (or None if shadowed)
         self._scopes: List[Dict[str, Optional[str]]] = [{}]
+        self._class_scope_indices: Set[int] = set()
 
     def _bind_name(self, local_name: str, target: Optional[str]) -> None:
         """Bind or shadow a name in the innermost lexical scope."""
         self._scopes[-1][local_name] = target
 
     def _lookup_binding(self, local_name: str) -> Tuple[bool, Optional[str]]:
-        """Look up a local name across lexical scopes.
+        """Look up a local name across enclosing LEGB lexical scopes (skipping outer ClassDef scopes).
 
         Returns:
             (found_in_scope, canonical_target) where canonical_target is None if shadowed.
         """
-        for scope in reversed(self._scopes):
+        innermost = len(self._scopes) - 1
+        for idx in range(innermost, -1, -1):
+            if idx < innermost and idx in self._class_scope_indices:
+                continue
+            scope = self._scopes[idx]
             if local_name in scope:
                 return True, scope[local_name]
         return False, None
@@ -205,8 +210,11 @@ class SourceCodeSecurityVisitor(ast.NodeVisitor):
                 self._bind_name(top_level, top_level)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        """Track from-imports and their aliases (ignoring wildcard and relative imports)."""
+        """Track from-imports and shadow relative imports to avoid false-positive global resolution."""
         if node.level > 0 or not node.module:
+            for alias in node.names:
+                if alias.name != "*":
+                    self._bind_name(alias.asname or alias.name, None)
             return
         for alias in node.names:
             if alias.name == "*":
@@ -248,11 +256,14 @@ class SourceCodeSecurityVisitor(ast.NodeVisitor):
             self.visit(kw.value)
 
         self._bind_name(node.name, None)
+        class_idx = len(self._scopes)
         self._scopes.append({})
+        self._class_scope_indices.add(class_idx)
         try:
             for stmt in node.body:
                 self.visit(stmt)
         finally:
+            self._class_scope_indices.discard(class_idx)
             self._scopes.pop()
 
     def visit_Lambda(self, node: ast.Lambda) -> None:
@@ -479,7 +490,7 @@ class SourceCodeSecurityVisitor(ast.NodeVisitor):
         # -------------------------------------------------------------------
         # 2. Unsafe Dynamic Code Execution (eval, exec, shell)
         # -------------------------------------------------------------------
-        if func_name in {"eval", "exec", "builtins.eval", "builtins.exec"}:
+        if self.config.source_code.check_insecure_apis and func_name in {"eval", "exec", "builtins.eval", "builtins.exec"}:
             exec_short = func_name.split(".")[-1]
             is_model_output = False
             # Check if an argument refers to a variable commonly holding LLM output
@@ -518,7 +529,7 @@ class SourceCodeSecurityVisitor(ast.NodeVisitor):
             )
 
         # Shell command execution via os.system / os.popen / subprocess with shell=True
-        elif func_name in {"os.system", "os.popen", "posix.system"}:
+        elif self.config.source_code.check_insecure_apis and func_name in {"os.system", "os.popen", "posix.system"}:
             is_dynamic_arg = bool(
                 node.args and not (isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str))
             )
@@ -544,7 +555,7 @@ class SourceCodeSecurityVisitor(ast.NodeVisitor):
                 )
             )
 
-        elif func_name in {"subprocess.run", "subprocess.Popen", "subprocess.call", "subprocess.check_output"}:
+        elif self.config.source_code.check_insecure_apis and func_name in {"subprocess.run", "subprocess.Popen", "subprocess.call", "subprocess.check_output"}:
             shell_kw = _get_kwarg(node, "shell")
             if shell_kw and _is_truthy_constant(shell_kw.value):
                 self.add_finding(
@@ -630,10 +641,10 @@ class SourceCodeSecurityVisitor(ast.NodeVisitor):
                         )
                     )
 
-        # 2. Prompt injection sink check (f-string in system prompts)
+        # 2. Prompt injection sink check (f-string with dynamic interpolation in system prompts)
         if self.config.source_code.check_prompt_injection_sinks:
             if any(term in var_name for term in ["system_prompt", "sys_prompt", "prompt_template"]):
-                if isinstance(value, ast.JoinedStr):
+                if isinstance(value, ast.JoinedStr) and any(isinstance(v, ast.FormattedValue) for v in value.values):
                     self.add_finding(
                         Finding(
                             id="DS-SRC-007",

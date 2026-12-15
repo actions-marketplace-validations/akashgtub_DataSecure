@@ -5,6 +5,7 @@ import time
 from typing import List, Optional
 
 from datasecure.configuration.config import DataSecureConfig
+from datasecure.core.exceptions import InvalidTargetError
 from datasecure.core.models import Finding, ScanResult, ScanSummary
 from datasecure.scanners.base import BaseScanner
 from datasecure.scanners.dataset.scanner import DatasetScanner
@@ -22,13 +23,17 @@ class ScanEngine:
         scanners: Optional[List[BaseScanner]] = None,
         llm_prober: Optional[LLMProbeRunner] = None,
     ):
-        self.scanners: List[BaseScanner] = scanners or [
-            DatasetScanner(),
-            SourceCodeScanner(),
-            ModelScanner(),
-            LLMScanner(),
-        ]
-        self.llm_prober = llm_prober or LLMProbeRunner()
+        self.scanners: List[BaseScanner] = (
+            scanners
+            if scanners is not None
+            else [
+                DatasetScanner(),
+                SourceCodeScanner(),
+                ModelScanner(),
+                LLMScanner(),
+            ]
+        )
+        self.llm_prober = llm_prober if llm_prober is not None else LLMProbeRunner()
 
     def register_scanner(self, scanner: BaseScanner) -> None:
         """Register a new scanner with the engine."""
@@ -46,24 +51,41 @@ class ScanEngine:
         scanned_count = 0
 
         target = Path(target_path).resolve()
+        if not target.exists():
+            raise InvalidTargetError(f"Target path does not exist: {target_path}")
+
         active_scanners = [
             s for s in self.scanners if (category is None or s.category == category)
         ]
 
         if target.is_file():
-            scanned_count = 1
+            matched = False
             for scanner in active_scanners:
                 if scanner.can_scan(target):
                     findings.extend(scanner.scan(target, config))
+                    matched = True
+            if matched:
+                scanned_count = 1
         elif target.is_dir():
-            for root_dir, dirs, files in target.walk() if hasattr(target, "walk") else self._walk_compat(target):
-                # Filter out excluded directories in-place
-                dirs[:] = [d for d in dirs if d not in config.exclude_dirs]
+            walk_iter = (
+                target.walk(follow_symlinks=False)
+                if hasattr(target, "walk")
+                else self._walk_compat(target)
+            )
+            for root_dir, dirs, files in walk_iter:
+                # Filter out excluded directories and symlinked directories in-place
+                dirs[:] = [
+                    d
+                    for d in dirs
+                    if d not in config.exclude_dirs and not (Path(root_dir) / d).is_symlink()
+                ]
 
                 for fname in files:
                     if fname in config.exclude_files:
                         continue
                     file_path = Path(root_dir) / fname
+                    if file_path.is_symlink():
+                        continue
                     matched = False
                     for scanner in active_scanners:
                         if scanner.can_scan(file_path):
@@ -87,6 +109,6 @@ class ScanEngine:
     def _walk_compat(self, path: Path):
         """Fallback directory walk for Python < 3.12."""
         import os
-        for root, dirs, files in os.walk(str(path)):
+        for root, dirs, files in os.walk(str(path), followlinks=False):
             yield Path(root), dirs, files
 

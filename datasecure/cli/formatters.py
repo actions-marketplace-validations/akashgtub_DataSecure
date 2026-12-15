@@ -1,8 +1,15 @@
 """CLI formatting utilities for terminal output."""
 
-import sys
-from typing import List
+import re
+
 from datasecure.core.models import Finding, ScanResult, Severity
+
+_ANSI_AND_CONTROL_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def _sanitize_terminal_text(value: str) -> str:
+    """Strip ANSI escape sequences and non-printable control chars from untrusted output."""
+    return _ANSI_AND_CONTROL_RE.sub("", value)
 
 # Standard ANSI escape codes for cross-platform color formatting
 RESET = "\033[0m"
@@ -49,19 +56,25 @@ def format_finding(finding: Finding, use_color: bool = True) -> str:
 
     badge = f"{sev_color}[{finding.severity.value}]{reset}"
     heuristic_tag = f" {yellow}(HEURISTIC){reset}" if finding.is_heuristic else ""
-    loc = f"{finding.file_path}"
+    loc = _sanitize_terminal_text(str(finding.file_path))
     if finding.line_number is not None:
         loc += f":{finding.line_number}"
 
+    name = _sanitize_terminal_text(finding.name)
+    category = _sanitize_terminal_text(finding.category)
+    explanation = _sanitize_terminal_text(finding.explanation)
+    remediation = _sanitize_terminal_text(finding.remediation)
+
     lines = [
-        f"{badge} {bold}{finding.name}{reset}{heuristic_tag} [{gray}{finding.id}{reset}]",
+        f"{badge} {bold}{name}{reset}{heuristic_tag} [{gray}{finding.id}{reset}]",
         f"  Location:    {cyan}{loc}{reset}",
-        f"  Category:    {finding.category}",
-        f"  Explanation: {finding.explanation}",
+        f"  Category:    {category}",
+        f"  Explanation: {explanation}",
     ]
     if finding.evidence:
-        lines.append(f"  Evidence:    {gray}{finding.evidence}{reset}")
-    lines.append(f"  Remediation: {green}{finding.remediation}{reset}")
+        evidence = _sanitize_terminal_text(finding.evidence)
+        lines.append(f"  Evidence:    {gray}{evidence}{reset}")
+    lines.append(f"  Remediation: {green}{remediation}{reset}")
     return "\n".join(lines)
 
 
@@ -81,7 +94,7 @@ def format_summary(result: ScanResult, use_color: bool = True) -> str:
         "=" * 60,
         f"{bold}SCAN SUMMARY{reset}",
         "=" * 60,
-        f"Target:             {result.project_path}",
+        f"Target:             {_sanitize_terminal_text(result.project_path)}",
         f"Scanned files:      {s.scanned_targets}",
         f"Duration:           {s.scan_duration_seconds:.2f}s",
         "-" * 60,

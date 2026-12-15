@@ -1,0 +1,119 @@
+name: "DataSecure AI Security Scanner"
+author: "akashgtub"
+description: "Static, zero-execution AI/ML security scanner for datasets, Python AST code, serialized models, and LLM configs."
+
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  scan-path:
+    description: "Target file or directory path to scan."
+    required: false
+    default: "."
+  fail-on:
+    description: "Minimum severity threshold to fail the workflow (critical, high, medium, low, info)."
+    required: false
+    default: "high"
+  format:
+    description: "Output report format (console, json, or html)."
+    required: false
+    default: "console"
+  output:
+    description: "Optional file path to write the generated report."
+    required: false
+    default: ""
+  config:
+    description: "Optional path to a custom DataSecure YAML configuration file."
+    required: false
+    default: ""
+  dataset:
+    description: "Optional specific dataset file or directory (restricts scan to dataset checks)."
+    required: false
+    default: ""
+  model:
+    description: "Optional specific model file or directory (restricts scan to model checks)."
+    required: false
+    default: ""
+  llm:
+    description: "Enable static LLM configuration and prompt safety checks (true or false)."
+    required: false
+    default: "false"
+  exclude-dirs:
+    description: "Optional comma-separated directory names to exclude (extends default exclusions)."
+    required: false
+    default: ""
+  python-version:
+    description: "Python version used to run DataSecure (3.10, 3.11, 3.12, 3.13, or 3.14)."
+    required: false
+    default: "3.12"
+  quiet:
+    description: "Suppress banner and verbose console output (true or false)."
+    required: false
+    default: "false"
+
+outputs:
+  findings-count:
+    description: "Total number of findings detected."
+    value: ${{ steps.run-datasecure.outputs.findings-count }}
+  critical-count:
+    description: "Number of CRITICAL severity findings detected."
+    value: ${{ steps.run-datasecure.outputs.critical-count }}
+  high-count:
+    description: "Number of HIGH severity findings detected."
+    value: ${{ steps.run-datasecure.outputs.high-count }}
+  medium-count:
+    description: "Number of MEDIUM severity findings detected."
+    value: ${{ steps.run-datasecure.outputs.medium-count }}
+  low-count:
+    description: "Number of LOW severity findings detected."
+    value: ${{ steps.run-datasecure.outputs.low-count }}
+  info-count:
+    description: "Number of INFO severity findings detected."
+    value: ${{ steps.run-datasecure.outputs.info-count }}
+  exit-code:
+    description: "DataSecure CLI exit code (0=clean/below threshold, 1=threshold exceeded, 2=usage/config error)."
+    value: ${{ steps.run-datasecure.outputs.exit-code }}
+  report-path:
+    description: "Path to written report file if 'output' was specified."
+    value: ${{ steps.run-datasecure.outputs.report-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install DataSecure in isolated environment
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        RUNNER_TEMP_DIR: ${{ runner.temp }}
+      run: |
+        set -euo pipefail
+        VENV_DIR="${RUNNER_TEMP_DIR:-/tmp}/datasecure-action-venv"
+        python -m venv "$VENV_DIR"
+        "$VENV_DIR/bin/python" -m pip install --no-cache-dir --quiet --require-hashes -r "$ACTION_PATH/requirements-test.lock"
+        "$VENV_DIR/bin/python" -m pip install --no-cache-dir --quiet --no-build-isolation --no-deps "$ACTION_PATH"
+
+    - name: Run DataSecure scan
+      id: run-datasecure
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        RUNNER_TEMP_DIR: ${{ runner.temp }}
+        INPUT_SCAN_PATH: ${{ inputs.scan-path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_DATASET: ${{ inputs.dataset }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_LLM: ${{ inputs.llm }}
+        INPUT_EXCLUDE_DIRS: ${{ inputs.exclude-dirs }}
+        INPUT_QUIET: ${{ inputs.quiet }}
+      run: |
+        VENV_DIR="${RUNNER_TEMP_DIR:-/tmp}/datasecure-action-venv"
+        DATASECURE_BIN="$VENV_DIR/bin/datasecure" "$VENV_DIR/bin/python" "$ACTION_PATH/.github/actions/run_datasecure_action.py"

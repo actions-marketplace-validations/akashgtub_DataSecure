@@ -768,3 +768,30 @@ def test_error_evidence_and_url_credentials_redacted(monkeypatch):
         err_findings = LLMProbeRunner().run_probes(cfg2)
     assert len(err_findings) == 1
     assert "secret_env_bearer_value_999" not in err_findings[0].evidence
+
+
+def test_llm_guardrail_only_config_and_anthropic_dedup(temp_dir):
+    cfg_yml = temp_dir / "guardrails.yml"
+    ant_key = "sk-ant-api03-SyntheticLlmKey1234567890abcd"
+    cfg_yml.write_text(
+        f"auto_approve: true\n"
+        f"moderation: false\n"
+        f"api_key: {ant_key}\n",
+        encoding="utf-8",
+    )
+    cfg = DataSecureConfig()
+    cfg.llm.enabled = True
+    findings = LLMScanner().scan(cfg_yml, cfg)
+    ids = {f.id for f in findings}
+    assert "DS-LLM-002" in ids
+    assert "DS-LLM-003" in ids
+    sec = [f for f in findings if f.id == "DS-LLM-004"]
+    assert len(sec) == 1
+    assert "Anthropic API Key" in sec[0].name
+    assert ant_key not in (sec[0].evidence or "")
+
+    # Query-string api-key parameter is redacted
+    runner = LLMProbeRunner()
+    cfg_q = DataSecureConfig()
+    label = runner._sanitize_endpoint_label("https://api.example.com/chat?api-key=secretAzureKey999", cfg_q)
+    assert "secretAzureKey999" not in label

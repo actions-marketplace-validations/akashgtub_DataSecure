@@ -56,6 +56,27 @@ def scan(
         )
         raise typer.Exit(code=2)
 
+    for opt_name, opt_val in (
+        ("--dataset", dataset),
+        ("--model", model),
+        ("--endpoint", endpoint),
+        ("--config", config),
+        ("--fail-on", fail_on),
+        ("--output", output),
+    ):
+        if opt_val is not None and not opt_val.strip():
+            typer.secho(f"Error: {opt_name} cannot be empty.", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=2)
+
+    selected_modes = sum([bool(dataset), bool(model), bool(llm or endpoint)])
+    if selected_modes > 1:
+        typer.secho(
+            "Error: --dataset, --model, and --llm/--endpoint are mutually exclusive scan modes.",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
     # Keep stdout clean when emitting structured JSON/HTML directly to stdout
     stdout_structured = format_lower in {"json", "html"} and output is None
     suppress_console = quiet or stdout_structured
@@ -108,8 +129,13 @@ def scan(
         typer.echo(f"[*] Scanning target: {target_path}")
         typer.echo(f"[*] Mode: {mode_label}")
 
-    engine = ScanEngine()
-    result = engine.scan_path(target_path, cfg, category=category)
+    try:
+        engine = ScanEngine()
+        result = engine.scan_path(target_path, cfg, category=category)
+    except (DataSecureError, OSError, ValueError) as e:
+        typer.secho(f"Scan error: {e}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2)
+
     findings = result.findings
 
     if not suppress_console:
@@ -118,20 +144,24 @@ def scan(
             typer.echo("-" * 40)
         print_summary(result)
 
-    if format_lower in {"json", "html"}:
-        rendered = write_report(result, format_lower, Path(output) if output else None)
-        if output is None:
-            typer.echo(rendered)
-        elif not quiet:
-            typer.echo(f"[*] {format_lower.upper()} report written to: {output}")
-    elif output is not None:
-        out_path = Path(output)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        lines = [format_finding(f, use_color=False) + "\n" + "-" * 40 for f in findings]
-        lines.append(format_summary(result, use_color=False))
-        out_path.write_text("\n".join(lines), encoding="utf-8")
-        if not quiet:
-            typer.echo(f"[*] Console report written to: {output}")
+    try:
+        if format_lower in {"json", "html"}:
+            rendered = write_report(result, format_lower, Path(output) if output else None)
+            if output is None:
+                typer.echo(rendered)
+            elif not quiet:
+                typer.echo(f"[*] {format_lower.upper()} report written to: {output}")
+        elif output is not None:
+            out_path = Path(output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            lines = [format_finding(f, use_color=False) + "\n" + "-" * 40 for f in findings]
+            lines.append(format_summary(result, use_color=False))
+            out_path.write_text("\n".join(lines), encoding="utf-8")
+            if not quiet:
+                typer.echo(f"[*] Console report written to: {output}")
+    except (DataSecureError, OSError, ValueError) as e:
+        typer.secho(f"Report output error: {e}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2)
 
     # Check exit code based on threshold
     has_exceeding_findings = any(f.severity.meets_or_exceeds(threshold) for f in findings)
@@ -160,10 +190,15 @@ def report(
         typer.secho(f"Unsupported format '{format}'. Supported formats: json, html", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=2)
 
+    for opt_name, opt_val in (("--output", output), ("--input", input), ("--config", config)):
+        if opt_val is not None and not opt_val.strip():
+            typer.secho(f"Error: {opt_name} cannot be empty.", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=2)
+
     if input is not None:
         try:
             result = load_scan_result_from_json(Path(input))
-        except DataSecureError as e:
+        except (DataSecureError, OSError, ValueError) as e:
             typer.secho(f"Report error: {e}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=2)
     else:
@@ -176,12 +211,16 @@ def report(
                 config_path=Path(config) if config else None,
                 base_dir=target_path if target_path.is_dir() else target_path.parent,
             )
+            result = ScanEngine().scan_path(target_path, cfg)
         except Exception as e:
-            typer.secho(f"Configuration error: {e}", fg=typer.colors.RED, err=True)
+            typer.secho(f"Report error: {e}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=2)
-        result = ScanEngine().scan_path(target_path, cfg)
 
-    rendered = write_report(result, format_lower, Path(output) if output else None)
+    try:
+        rendered = write_report(result, format_lower, Path(output) if output else None)
+    except (DataSecureError, OSError, ValueError) as e:
+        typer.secho(f"Report output error: {e}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2)
     if output is not None:
         typer.echo(f"DataSecure {format_lower.upper()} report written to: {output}")
     else:

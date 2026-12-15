@@ -1,6 +1,7 @@
 """Static Model Security Scanner for AI/ML model artifacts."""
 
 from pathlib import Path
+import stat
 from typing import List
 import zipfile
 
@@ -53,11 +54,17 @@ class ModelScanner(BaseScanner):
         if not config.model.enabled:
             return []
 
-        if not path.exists():
+        try:
+            st = path.stat()
+        except OSError:
+            return []
+
+        if not stat.S_ISREG(st.st_mode):
             return []
 
         # Enforce file size boundary check
-        if not self.is_file_size_safe(path, max_mb=config.max_file_size_mb):
+        max_bytes = config.max_file_size_mb * 1024 * 1024
+        if st.st_size > max_bytes:
             return [
                 Finding(
                     id="DS-MOD-000",
@@ -66,7 +73,7 @@ class ModelScanner(BaseScanner):
                     category=self.category,
                     file_path=str(path),
                     explanation=(
-                        f"Model file size ({path.stat().st_size / (1024*1024):.1f} MB) exceeds "
+                        f"Model file size ({st.st_size / (1024*1024):.1f} MB) exceeds "
                         f"configured limit of {config.max_file_size_mb} MB."
                     ),
                     remediation="Increase max_file_size_mb or inspect model in an isolated environment.",
@@ -104,7 +111,7 @@ class ModelScanner(BaseScanner):
 
         # 2. PyTorch models (.pt, .pth)
         if suffix in {".pt", ".pth"}:
-            return inspect_pytorch_model(path)
+            return inspect_pytorch_model(path, check_pickle_safety=config.model.check_pickle_safety)
 
         # 3. Keras & HDF5 models (.keras, .h5)
         if suffix in {".keras", ".h5"}:
@@ -138,16 +145,32 @@ class ModelScanner(BaseScanner):
         if suffix in {".bin", ".dat"}:
             # Check if PyTorch ZIP container
             if zipfile.is_zipfile(path):
-                return inspect_pytorch_model(path)
+                return inspect_pytorch_model(path, check_pickle_safety=config.model.check_pickle_safety)
 
-            # Check if pickle stream (starts with pickle protocol bytes \x80\x02, \x80\x03, \x80\x04, \x80\x05 or protocol 0/1 markers)
-            if head_sample.startswith(b"\x80") or head_sample.startswith(b"("):
+            # Check if pickle stream (protocol 2-5 \x80, or protocol 0/1 '(' or GLOBAL 'c<mod>\n')
+            is_pickle_header = (
+                head_sample.startswith(b"\x80")
+                or head_sample.startswith(b"(")
+                or (head_sample.startswith(b"c") and b"\n" in head_sample[:128])
+            )
+            if is_pickle_header:
                 if not config.model.check_pickle_safety:
                     return []
                 try:
                     return self._scan_bounded_pickle(path)
-                except Exception:
-                    return []
+                except Exception as e:
+                    return [
+                        Finding(
+                            id="DS-MOD-005",
+                            name="Error Reading Pickle Model",
+                            severity=Severity.LOW,
+                            category=self.category,
+                            file_path=str(path),
+                            explanation=f"Error reading binary pickle model: {e}",
+                            remediation="Verify file integrity.",
+                            is_heuristic=False,
+                        )
+                    ]
 
             # Ambiguous format that is not recognized as pickle or zip: return clean (no false alarms)
             return []

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import stat
 from typing import Any, Dict, List, Set, Tuple
 import yaml
 
@@ -42,10 +43,16 @@ class LLMScanner(BaseScanner):
         if not config.llm.enabled:
             return []
 
-        if not path.exists():
+        try:
+            st = path.stat()
+        except OSError:
             return []
 
-        if not self.is_file_size_safe(path, max_mb=config.max_file_size_mb):
+        if not stat.S_ISREG(st.st_mode):
+            return []
+
+        max_bytes = config.max_file_size_mb * 1024 * 1024
+        if st.st_size > max_bytes:
             return [
                 Finding(
                     id="DS-LLM-000",
@@ -54,7 +61,7 @@ class LLMScanner(BaseScanner):
                     category=self.category,
                     file_path=str(path),
                     explanation=(
-                        f"File size ({path.stat().st_size / (1024*1024):.1f} MB) exceeds "
+                        f"File size ({st.st_size / (1024*1024):.1f} MB) exceeds "
                         f"configured limit of {config.max_file_size_mb} MB."
                     ),
                     remediation="Increase max_file_size_mb in .datasecure.yml or split configuration.",
@@ -217,11 +224,16 @@ class LLMScanner(BaseScanner):
     ) -> None:
         """Recursively check structured LLM YAML/JSON configurations for safety issues."""
         if isinstance(node, dict):
-            # Check OpenAI-style message object with role == 'system'
+            # Check OpenAI-style message object with role == 'system' or 'developer'
             role_val = node.get("role")
             content_val = node.get("content")
-            if isinstance(role_val, str) and role_val.lower() == "system" and isinstance(content_val, str):
-                self._check_system_prompt_value("messages[role=system].content", content_val, path, findings, seen)
+            if isinstance(role_val, str) and role_val.lower() in {"system", "developer"}:
+                if isinstance(content_val, str):
+                    self._check_system_prompt_value(f"messages[role={role_val.lower()}].content", content_val, path, findings, seen)
+                elif isinstance(content_val, list):
+                    for part in content_val:
+                        if isinstance(part, dict) and isinstance(part.get("text"), str):
+                            self._check_system_prompt_value(f"messages[role={role_val.lower()}].content", part["text"], path, findings, seen)
 
             for key, val in node.items():
                 key_lower = key.lower() if isinstance(key, str) else ""

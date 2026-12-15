@@ -232,7 +232,7 @@ def generate_html_report(result: ScanResult) -> str:
     </section>
 
     <section>
-      <h2>Findings ({s.total_findings})</h2>
+      <h2>Findings ({len(sorted_findings)})</h2>
       {findings_body}
     </section>
 

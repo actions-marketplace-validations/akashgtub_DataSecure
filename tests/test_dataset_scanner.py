@@ -431,3 +431,48 @@ def test_cli_scan_dataset_option(temp_dir):
     assert "Sensitive Credential Exposed" in result.stdout
     assert "sk-" in result.stdout
     assert "1234567890abcdef1234567890" not in result.stdout  # Redacted!
+
+
+def test_email_regex_redos_and_nested_json_limits(scanner, temp_dir, default_config):
+    import time
+
+    # Previously triggered O(n^2) ReDoS on long dot-separated tokens without '@'
+    txt_file = temp_dir / "redos.txt"
+    txt_file.write_text("a." * 20000 + "\n", encoding="utf-8")
+    start = time.monotonic()
+    findings = scanner.scan(txt_file, default_config)
+    assert time.monotonic() - start < 1.0
+    assert findings == []
+
+    # Deeply nested JSON must not crash with RecursionError
+    nested = "[" * 1500 + '"safe_leaf"' + "]" * 1500
+    json_file = temp_dir / "deep.json"
+    json_file.write_text(nested, encoding="utf-8")
+    assert scanner.scan(json_file, default_config) == []
+
+
+def test_base64_high_entropy_bom_and_unicode_priority(scanner, temp_dir, default_config):
+    from datasecure.scanners.dataset.rules import detect_high_entropy_strings
+
+    b64_secret = "aG9wZVRoaXNTZWtyZXRLZXlWYWx1ZTEyMzQ1Njc4OTA="
+    assert any(b64_secret in tok for tok in detect_high_entropy_strings(f"token={b64_secret}"))
+
+    # UTF-8 BOM + JSONL key-value secret + U+200B before U+202E override
+    jsonl_file = temp_dir / "edge.jsonl"
+    jsonl_file.write_bytes(
+        b"\xef\xbb\xbf"
+        + '{"password": "SyntheticJsonPassword999"}\n'.encode("utf-8")
+        + '{"text": "hi\u200bworld\u202eevil"}\n'.encode("utf-8")
+    )
+    findings = scanner.scan(jsonl_file, default_config)
+    assert any(f.id == "DS-DATA-001" for f in findings)
+    unicode_findings = [f for f in findings if f.id == "DS-DATA-004"]
+    assert len(unicode_findings) == 1
+    assert unicode_findings[0].severity == Severity.HIGH
+
+
+def test_tsv_and_csv_leading_blank_line(scanner, temp_dir, default_config):
+    tsv_file = temp_dir / "malformed.tsv"
+    tsv_file.write_text("\ncol1\tcol2\n1\t2\n1\t2\t3\n", encoding="utf-8")
+    findings = scanner.scan(tsv_file, default_config)
+    assert any(f.id == "DS-DATA-006" for f in findings)

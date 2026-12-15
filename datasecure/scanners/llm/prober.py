@@ -7,6 +7,7 @@ import json
 import os
 import socket
 import ssl
+import time
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 from urllib.parse import urlsplit
 
@@ -248,8 +249,13 @@ def _open_pinned_connection(validated: ValidatedEndpoint, timeout: float) -> htt
     )
 
 
-def _read_bounded_response(resp: http.client.HTTPResponse, max_bytes: int) -> bytes:
-    """Read HTTP response body in bounded chunks, rejecting payloads larger than max_bytes."""
+def _read_bounded_response(
+    resp: http.client.HTTPResponse,
+    max_bytes: int,
+    deadline: Optional[float] = None,
+    sock: Optional[socket.socket] = None,
+) -> bytes:
+    """Read HTTP response body in bounded chunks within wall-clock deadline and size limit."""
     content_length = resp.getheader("Content-Length")
     if content_length is not None:
         try:
@@ -264,6 +270,12 @@ def _read_bounded_response(resp: http.client.HTTPResponse, max_bytes: int) -> by
     chunks: List[bytes] = []
     total = 0
     while total <= max_bytes:
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("LLM endpoint response read exceeded total timeout.")
+            if sock is not None:
+                sock.settimeout(remaining)
         to_read = min(_READ_CHUNK_BYTES, max_bytes + 1 - total)
         chunk = resp.read(to_read)
         if not chunk:
@@ -340,26 +352,31 @@ class LLMProbeRunner:
 
         data = json.dumps(body_dict).encode("utf-8")
         timeout = config.llm.timeout_seconds
+        deadline = time.monotonic() + timeout
         conn = _open_pinned_connection(validated, timeout=timeout)
         try:
             conn.request("POST", validated.request_target, body=data, headers=headers)
             if conn.sock is not None:
-                conn.sock.settimeout(timeout)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("LLM endpoint probe exceeded total timeout.")
+                conn.sock.settimeout(remaining)
             resp = conn.getresponse()
 
             if 300 <= resp.status < 400:
                 location = resp.getheader("Location")
                 if location:
+                    safe_loc = location[:200] + ("..." if len(location) > 200 else "")
                     # Validate redirect target purely for safe diagnostics; redirects are never followed.
                     raise SSRFValidationError(
-                        f"HTTP redirect ({resp.status}) blocked for security probe (target: {location})."
+                        f"HTTP redirect ({resp.status}) blocked for security probe (target: {safe_loc})."
                     )
                 raise SSRFValidationError(f"HTTP redirect ({resp.status}) blocked for security probe.")
 
             if resp.status >= 400:
                 raise http.client.HTTPException(f"HTTP {resp.status} {resp.reason}")
 
-            raw_bytes = _read_bounded_response(resp, self._max_response_bytes)
+            raw_bytes = _read_bounded_response(resp, self._max_response_bytes, deadline=deadline, sock=conn.sock)
         finally:
             conn.close()
 

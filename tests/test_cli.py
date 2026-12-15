@@ -56,3 +56,28 @@ def test_cli_report_invalid_format():
     assert result.exit_code == 2
     assert "Unsupported format" in result.stderr or "Unsupported format" in result.stdout
 
+
+def test_cli_conflicting_modes_and_empty_options(tmp_path):
+    sample = tmp_path / "a.csv"
+    sample.write_text("col\n1\n", encoding="utf-8")
+
+    conflict = runner.invoke(app, ["scan", "--dataset", str(sample), "--model", str(sample), "--quiet"])
+    assert conflict.exit_code == 2
+
+    empty_fail_on = runner.invoke(app, ["scan", str(tmp_path), "--fail-on", "", "--quiet"])
+    assert empty_fail_on.exit_code == 2
+
+    bad_out_dir = runner.invoke(app, ["scan", str(tmp_path), "--format", "json", "--output", str(tmp_path), "--quiet"])
+    assert bad_out_dir.exit_code == 2
+
+
+def test_scan_engine_skips_symlinks_outside_target(tmp_path):
+    outside = tmp_path / "outside_secret.py"
+    outside.write_text("api_key = 'sk-proj-symlinkSecretValue1234567890'\n", encoding="utf-8")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "link.py").symlink_to(outside)
+
+    result = runner.invoke(app, ["scan", str(repo), "--format", "json", "--quiet"])
+    assert result.exit_code == 0
+

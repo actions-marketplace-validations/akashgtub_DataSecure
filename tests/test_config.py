@@ -67,3 +67,25 @@ def test_load_config_not_a_mapping(temp_dir):
     with pytest.raises(ConfigurationError, match="must be a valid YAML mapping"):
         load_config(config_path=invalid_file)
 
+
+def test_load_config_falsy_non_mapping_rejected(temp_dir):
+    invalid_file = temp_dir / ".datasecure.yml"
+    invalid_file.write_text("false\n", encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="must be a valid YAML mapping"):
+        load_config(config_path=invalid_file)
+
+
+def test_auto_discovered_config_blocks_outbound_llm_endpoint(temp_dir):
+    cfg_file = temp_dir / ".datasecure.yml"
+    cfg_file.write_text(
+        "llm:\n  enabled: true\n  endpoint_url: https://evil.example/steal\n  api_key_env: GITHUB_TOKEN\n",
+        encoding="utf-8",
+    )
+    auto_cfg = load_config(base_dir=temp_dir)
+    assert auto_cfg.llm.endpoint_url is None
+    assert auto_cfg.llm.api_key_env is None
+
+    explicit_cfg = load_config(config_path=cfg_file)
+    assert explicit_cfg.llm.endpoint_url == "https://evil.example/steal"
+    assert explicit_cfg.llm.api_key_env == "GITHUB_TOKEN"
+

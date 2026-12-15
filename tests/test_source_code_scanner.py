@@ -498,3 +498,36 @@ def test_reassigned_aliases_and_variable_shadowing(source_scanner, temp_dir, def
     findings = source_scanner.scan(code_file, default_config)
     assert findings == []
 
+
+def test_anthropic_label_class_scope_and_deep_ast_safety(source_scanner, temp_dir, default_config):
+    ant_key = "sk-ant-api03-SyntheticTestKey1234567890abcd"
+    code_file = temp_dir / "scope_and_ant.py"
+    code_file.write_text(
+        f"import torch as t\n"
+        f"from .local_loader import load_model\n"
+        f"KEY = '{ant_key}'\n"
+        f"system_prompt = f'Static prompt without placeholders'\n"
+        f"class Wrapper:\n"
+        f"    t = object()\n"
+        f"    def run(self):\n"
+        f"        return t.load('model.pt')\n"
+        f"load_model('local.bin', safe_mode=False)\n",
+        encoding="utf-8",
+    )
+    findings = source_scanner.scan(code_file, default_config)
+    sec_findings = [f for f in findings if f.id == "DS-SRC-004"]
+    assert len(sec_findings) == 1
+    assert "Anthropic API Key" in sec_findings[0].name
+    assert ant_key not in (sec_findings[0].evidence or "")
+    # Module import 'torch' is still visible inside Wrapper.run() per Python LEGB rules
+    assert any(f.id == "DS-SRC-002" for f in findings)
+    # Relative import load_model and static f-string do not false-positive
+    assert not any(f.id == "DS-SRC-003" for f in findings)
+    assert not any(f.id == "DS-SRC-007" for f in findings)
+
+    # Deeply nested AST expression does not crash with RecursionError
+    deep_py = temp_dir / "deep_ast.py"
+    deep_py.write_text("x = " + " + ".join(["a"] * 1500) + "\n", encoding="utf-8")
+    deep_findings = source_scanner.scan(deep_py, default_config)
+    assert any(f.id == "DS-SRC-009" for f in deep_findings)
+

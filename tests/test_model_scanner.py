@@ -584,3 +584,37 @@ def test_pytorch_archive_member_limit_reports_incomplete(model_scanner, temp_dir
     findings = model_scanner.scan(pt_file, default_config)
     assert any(f.id == "DS-MOD-007" and f.severity == Severity.MEDIUM for f in findings)
 
+
+def test_keras_zip_bomb_proto0_bin_and_pytorch_data_pkl_priority(model_scanner, temp_dir, default_config):
+    # Protocol 0 pickle inside .bin starting with 'c'
+    bin_file = temp_dir / "proto0.bin"
+    bin_file.write_bytes(b"cos\nsystem\n(S'id'\ntR.")
+    bin_findings = model_scanner.scan(bin_file, default_config)
+    assert any(f.id == "DS-MOD-001" for f in bin_findings)
+
+    # PyTorch ZIP with 6 benign .pkl entries sorted before archive/data.pkl
+    pt_file = temp_dir / "priority.pt"
+    safe_pkl = b"\x80\x02ctorch._utils\n_rebuild_tensor_v2\nq\x00."
+    evil_pkl = b"\x80\x02crunpy\nrun_path\nq\x00."
+    with zipfile.ZipFile(pt_file, "w") as zf:
+        for i in range(6):
+            zf.writestr(f"a_dummy_{i}.pkl", safe_pkl)
+        zf.writestr("archive/data.pkl", evil_pkl)
+    pt_findings = model_scanner.scan(pt_file, default_config)
+    assert any(f.id == "DS-MOD-001" and "runpy.run_path" in (f.evidence or "") for f in pt_findings)
+
+    # SafeTensors oversized header length reports DS-MOD-007 rather than JSONDecodeError DS-MOD-005
+    st_file = temp_dir / "huge_header.safetensors"
+    with open(st_file, "wb") as f:
+        f.write(struct.pack("<Q", 60 * 1024 * 1024) + b"{")
+        f.truncate(60 * 1024 * 1024 + 8)
+    st_findings = model_scanner.scan(st_file, default_config)
+    assert any(f.id == "DS-MOD-007" for f in st_findings)
+
+    # Highly compressed .keras config.json exceeding 20 MB cap triggers DS-MOD-007 without OOM
+    keras_bomb = temp_dir / "bomb.keras"
+    with zipfile.ZipFile(keras_bomb, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("config.json", "{" + (" " * (21 * 1024 * 1024)) + "}")
+    bomb_findings = model_scanner.scan(keras_bomb, default_config)
+    assert any(f.id == "DS-MOD-007" for f in bomb_findings)
+

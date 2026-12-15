@@ -1,5 +1,6 @@
 """Static model inspection utilities for Pickle, PyTorch, SafeTensors, Keras, and ONNX."""
 
+from collections import deque
 import io
 import json
 import os
@@ -7,7 +8,7 @@ from pathlib import Path
 import pickletools
 import re
 import struct
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 import zipfile
 
 from datasecure.core.models import Finding, Severity
@@ -30,6 +31,18 @@ DANGEROUS_MODULES = {
     "requests",
     "_winapi",
     "webbrowser",
+    "runpy",
+    "importlib",
+    "marshal",
+    "types",
+    "operator",
+    "ctypes",
+    "pickle",
+    "_pickle",
+    "pdb",
+    "code",
+    "yaml",
+    "timeit",
 }
 
 DANGEROUS_CALLABLES = {
@@ -63,8 +76,29 @@ DANGEROUS_CALLABLES = {
     "check_call",
     "check_output",
     "run",
+    "getoutput",
+    "getstatusoutput",
     "fork",
     "kill",
+    "socket",
+    "create_connection",
+    "urlopen",
+    "urlretrieve",
+    "HTTPConnection",
+    "HTTPSConnection",
+    "open_new",
+    "unpack_archive",
+    "copy",
+    "move",
+    "load",
+    "loads",
+    "run_path",
+    "run_module",
+    "import_module",
+    "attrgetter",
+    "methodcaller",
+    "full_load",
+    "unsafe_load",
 }
 
 # Known benign tensor/array reconstruction globals common in PyTorch and NumPy models
@@ -110,7 +144,7 @@ _DANGEROUS_LAMBDA_EXPR_RE = re.compile(
     r"(?:os\.system|subprocess|__import__|\beval\s*\(|\bexec\s*\(|\bcompile\s*\(|\bopen\s*\(|\bpopen\b|\bbuiltins\b|\bposix\b|\bgetattr\s*\(|\bmarshal\b|\bctypes\b|\bcodecs\b|\bpickle\b)",
     re.IGNORECASE,
 )
-_KERAS_JSON_START_RE = re.compile(rb'\{\s*"class_name"\s*:')
+_KERAS_JSON_START_RE = re.compile(rb'\{\s*"(?:class_name|module|config|layers)"\s*:')
 
 
 def incomplete_scan_finding(file_path: Path, reason: str, evidence: str) -> Finding:
@@ -202,7 +236,7 @@ def inspect_pickle_stream(
     and inspects GLOBAL, STACK_GLOBAL, and INST references.
     """
     findings: List[Finding] = []
-    stack: List[Any] = []
+    stack: Deque[Any] = deque()
     memo: Dict[int, Any] = {}
     seen_dangerous: Set[str] = set()
     opcode_count = 0
@@ -213,7 +247,7 @@ def inspect_pickle_stream(
         nonlocal limit_reason, limit_evidence
         stack.append(value)
         if len(stack) > _MAX_SYMBOLIC_STACK:
-            stack.pop(0)
+            stack.popleft()
             if limit_reason is None:
                 limit_reason = f"symbolic stack depth exceeded {_MAX_SYMBOLIC_STACK}"
                 limit_evidence = f"Symbolic stack bound ({_MAX_SYMBOLIC_STACK}) reached"
@@ -396,7 +430,7 @@ def _check_and_record_global(
             )
 
 
-def inspect_pytorch_model(path: Path) -> List[Finding]:
+def inspect_pytorch_model(path: Path, check_pickle_safety: bool = True) -> List[Finding]:
     """Safely inspect PyTorch model files (.pt, .pth, .bin) without loading them."""
     findings: List[Finding] = []
 
@@ -409,14 +443,20 @@ def inspect_pytorch_model(path: Path) -> List[Finding]:
         if masquerade:
             return [masquerade]
 
+        if not check_pickle_safety:
+            return findings
+
         # Check if PyTorch model is a ZIP container (standard PyTorch format)
         if zipfile.is_zipfile(path):
             with zipfile.ZipFile(path, "r") as zf:
                 namelist = zf.namelist()
-                pickle_members = [
-                    name for name in namelist
-                    if name.endswith("data.pkl") or name.endswith(".pkl") or name == "data.pkl"
-                ]
+                pickle_members = sorted(
+                    [
+                        name for name in namelist
+                        if name.endswith("data.pkl") or name.endswith(".pkl") or name == "data.pkl"
+                    ],
+                    key=lambda n: (0 if (n == "data.pkl" or n.endswith("/data.pkl")) else 1, n),
+                )
 
                 if not pickle_members:
                     # Zip container but no pickle metadata
@@ -557,8 +597,16 @@ def inspect_safetensors_file(path: Path) -> List[Finding]:
                 ]
 
             # Read only the JSON metadata header (never load tensor weights)
-            max_header_read = min(header_len, 50 * 1024 * 1024)
-            header_json_bytes = f.read(max_header_read)
+            max_header_limit = 50 * 1024 * 1024
+            if header_len > max_header_limit:
+                return [
+                    incomplete_scan_finding(
+                        path,
+                        f"SafeTensors header length ({header_len} bytes) exceeded {max_header_limit // (1024 * 1024)} MB inspection limit",
+                        f"Header length {header_len} exceeds {max_header_limit} bytes",
+                    )
+                ]
+            header_json_bytes = f.read(header_len)
 
         try:
             metadata = json.loads(header_json_bytes.decode("utf-8"))
@@ -600,7 +648,13 @@ def inspect_safetensors_file(path: Path) -> List[Finding]:
                 offsets = tensor_info["data_offsets"]
                 if isinstance(offsets, list) and len(offsets) == 2:
                     start_off, end_off = offsets
-                    if start_off < 0 or end_off < start_off or (data_start_offset + end_off) > file_size:
+                    if (
+                        type(start_off) is not int
+                        or type(end_off) is not int
+                        or start_off < 0
+                        or end_off < start_off
+                        or (data_start_offset + end_off) > file_size
+                    ):
                         return [
                             Finding(
                                 id="DS-MOD-005",
@@ -654,12 +708,24 @@ def inspect_keras_model(path: Path, max_bytes: int = 100 * 1024 * 1024) -> List[
             ]
 
         try:
+            max_keras_cfg_bytes = 20 * 1024 * 1024
             with zipfile.ZipFile(path, "r") as zf:
                 namelist = zf.namelist()
-                if "config.json" in namelist:
-                    with zf.open("config.json", "r") as cfg_file:
-                        config_data = json.loads(cfg_file.read().decode("utf-8", errors="replace"))
-                        _inspect_keras_config(config_data, path, findings, source_label="config.json")
+                cfg_members = [n for n in namelist if n == "config.json" or n.endswith("/config.json")]
+                for cfg_name in cfg_members[:3]:
+                    with zf.open(cfg_name, "r") as cfg_file:
+                        raw_cfg = cfg_file.read(max_keras_cfg_bytes + 1)
+                    if len(raw_cfg) > max_keras_cfg_bytes:
+                        findings.append(
+                            incomplete_scan_finding(
+                                path,
+                                f"Keras archive member '{cfg_name}' exceeded {max_keras_cfg_bytes // (1024 * 1024)} MB limit",
+                                f"Read capped at {max_keras_cfg_bytes} bytes",
+                            )
+                        )
+                        continue
+                    config_data = json.loads(raw_cfg.decode("utf-8", errors="replace"))
+                    _inspect_keras_config(config_data, path, findings, source_label=cfg_name)
         except Exception as e:
             findings.append(
                 Finding(
@@ -759,8 +825,8 @@ def _extract_and_inspect_h5_configs(
     max_bytes: int = 100 * 1024 * 1024,
 ) -> None:
     """Stream HDF5 file in bounded chunks to locate and inspect embedded Keras JSON configs."""
-    chunk_size = 1024 * 1024
-    overlap = 256 * 1024
+    chunk_size = 2 * 1024 * 1024
+    overlap = 1024 * 1024
     decoder = json.JSONDecoder()
     seen_markers: Set[str] = set()
     bytes_read = 0
@@ -777,7 +843,7 @@ def _extract_and_inspect_h5_configs(
 
             for match in _KERAS_JSON_START_RE.finditer(window):
                 start = match.start()
-                snippet = window[start : start + 256 * 1024].decode("utf-8", errors="replace")
+                snippet = window[start : start + 2 * 1024 * 1024].decode("utf-8", errors="replace")
                 try:
                     parsed, _ = decoder.raw_decode(snippet)
                 except json.JSONDecodeError:
@@ -809,14 +875,19 @@ def _inspect_keras_config(
     findings: List[Finding],
     source_label: str = "config.json",
     seen_markers: Optional[Set[str]] = None,
+    depth: int = 0,
 ) -> None:
     """Recursively search Keras config for potentially unsafe Lambda layers."""
+    if depth > 64:
+        return
     if seen_markers is None:
         seen_markers = set()
 
     if isinstance(config, dict):
         class_name = config.get("class_name")
-        if class_name == "Lambda":
+        if isinstance(class_name, str) and (
+            class_name.lower() == "lambda" or class_name.lower().endswith(".lambda")
+        ):
             layer_cfg = config.get("config", {})
             suspicious, detail = _is_suspicious_lambda_config(layer_cfg)
             if suspicious:
@@ -840,13 +911,16 @@ def _inspect_keras_config(
                             is_heuristic=True,
                         )
                     )
-            return
 
         for val in config.values():
-            _inspect_keras_config(val, file_path, findings, source_label=source_label, seen_markers=seen_markers)
+            _inspect_keras_config(
+                val, file_path, findings, source_label=source_label, seen_markers=seen_markers, depth=depth + 1
+            )
     elif isinstance(config, list):
         for item in config:
-            _inspect_keras_config(item, file_path, findings, source_label=source_label, seen_markers=seen_markers)
+            _inspect_keras_config(
+                item, file_path, findings, source_label=source_label, seen_markers=seen_markers, depth=depth + 1
+            )
 
 
 def inspect_onnx_model(path: Path, max_bytes: int = 512 * 1024 * 1024) -> List[Finding]:
