@@ -3,8 +3,8 @@ author: "akashgtub"
 description: "Static, zero-execution AI/ML security scanner for datasets, Python AST code, serialized models, and LLM configs."
 
 branding:
-  icon: "shield"
-  color: "blue"
+  icon: "lock"
+  color: "purple"
 
 inputs:
   scan-path:

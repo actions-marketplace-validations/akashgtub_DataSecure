@@ -44,8 +44,8 @@ def test_action_yml_schema_and_security():
     assert parsed["name"] == "DataSecure AI Security Scanner"
     assert parsed["author"] == "akashgtub"
     assert len(parsed["description"]) <= 125
-    assert parsed["branding"]["icon"] == "shield"
-    assert parsed["branding"]["color"] == "blue"
+    assert parsed["branding"]["icon"] == "lock"
+    assert parsed["branding"]["color"] == "purple"
     assert parsed["runs"]["using"] == "composite"
 
     # Verify every third-party action in composite steps is pinned to a 40-char SHA
