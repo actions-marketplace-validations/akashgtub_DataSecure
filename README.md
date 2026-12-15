@@ -1,25 +1,5 @@
 # DataSecure – AI/ML Security Scanner
 
-<p align="center">
-  <strong>Secure Your AI/ML Pipeline Before It Reaches Production.</strong>
-</p>
-
-<p align="center">
-  An open-source security scanner for datasets, Python source code, machine learning model artifacts, and AI/LLM configurations.
-</p>
-
-<p align="center">
-  ![Python](https://img.shields.io/badge/Python-3.11+-blue?logo=python)
-  ![GitHub Actions](https://img.shields.io/badge/GitHub-Actions-2088FF?logo=githubactions)
-  ![Security](https://img.shields.io/badge/Focus-AI%20Security-purple)
-  ![License](https://img.shields.io/badge/License-MIT-green)
-</p>
-
-<p align="center">
-  **Scan Before You Train. Secure Before You Deploy.**
-</p>
-
----
 
 ## 1. The Problem with AI/ML Security Today
 
