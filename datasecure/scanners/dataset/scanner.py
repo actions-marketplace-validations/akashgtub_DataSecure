@@ -432,6 +432,32 @@ class DatasetScanner(BaseScanner):
 
         return findings
 
+    @staticmethod
+    def _exceeds_json_nesting_depth(content: str, max_depth: int = 500) -> bool:
+        """Return True if JSON bracket/brace nesting exceeds max_depth."""
+        depth = 0
+        in_string = False
+        escaped = False
+        for ch in content:
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+                continue
+            if ch == '"':
+                in_string = True
+            elif ch in "{[":
+                depth += 1
+                if depth > max_depth:
+                    return True
+            elif ch in "}]":
+                if depth > 0:
+                    depth -= 1
+        return False
+
     def _scan_json(self, path: Path, config: DataSecureConfig) -> List[Finding]:
         """Safely inspect JSON dataset files."""
         findings: List[Finding] = []
@@ -441,8 +467,39 @@ class DatasetScanner(BaseScanner):
             with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
                 content = f.read()
 
+            if self._exceeds_json_nesting_depth(content):
+                return [
+                    Finding(
+                        id="DS-DATA-006",
+                        name="Excessively Nested JSON Dataset",
+                        severity=Severity.HIGH,
+                        category=self.category,
+                        file_path=str(path),
+                        line_number=1,
+                        evidence="JSON nesting depth exceeds maximum allowed limit (500)",
+                        explanation="The JSON file is nested too deeply to be safely parsed.",
+                        remediation="Flatten the JSON structure or reduce nesting depth.",
+                        is_heuristic=False,
+                    )
+                ]
+
             try:
                 parsed = json.loads(content)
+            except RecursionError:
+                return [
+                    Finding(
+                        id="DS-DATA-006",
+                        name="Excessively Nested JSON Dataset",
+                        severity=Severity.HIGH,
+                        category=self.category,
+                        file_path=str(path),
+                        line_number=1,
+                        evidence="RecursionError: JSON nesting exceeds parser recursion limit",
+                        explanation="The JSON file is nested too deeply to be safely parsed.",
+                        remediation="Flatten the JSON structure or reduce nesting depth.",
+                        is_heuristic=False,
+                    )
+                ]
             except json.JSONDecodeError as err:
                 return [
                     Finding(

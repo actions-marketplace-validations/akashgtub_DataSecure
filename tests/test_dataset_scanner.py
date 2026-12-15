@@ -444,11 +444,40 @@ def test_email_regex_redos_and_nested_json_limits(scanner, temp_dir, default_con
     assert time.monotonic() - start < 1.0
     assert findings == []
 
-    # Deeply nested JSON must not crash with RecursionError
+    # Deeply nested JSON must deterministically report DS-DATA-006 across all Python versions
     nested = "[" * 1500 + '"safe_leaf"' + "]" * 1500
     json_file = temp_dir / "deep.json"
     json_file.write_text(nested, encoding="utf-8")
-    assert scanner.scan(json_file, default_config) == []
+    nested_findings = scanner.scan(json_file, default_config)
+    assert [f.id for f in nested_findings] == ["DS-DATA-006"]
+
+    # Nesting at exact limit (500) succeeds; 501 triggers DS-DATA-006
+    at_limit = temp_dir / "limit_500.json"
+    at_limit.write_text("[" * 500 + '"ok"' + "]" * 500, encoding="utf-8")
+    assert scanner.scan(at_limit, default_config) == []
+
+    over_limit = temp_dir / "limit_501.json"
+    over_limit.write_text("[" * 501 + '"too_deep"' + "]" * 501, encoding="utf-8")
+    assert [f.id for f in scanner.scan(over_limit, default_config)] == ["DS-DATA-006"]
+
+    # Brackets inside JSON strings (including escaped quotes/backslashes) must not count toward depth
+    brackets_in_str = temp_dir / "strings.json"
+    brackets_in_str.write_text(
+        '{"msg": "' + "[" * 600 + '\\\\\\"' + "]" * 600 + '"}',
+        encoding="utf-8",
+    )
+    assert scanner.scan(brackets_in_str, default_config) == []
+
+    # Normal valid JSON
+    normal_json = temp_dir / "normal.json"
+    normal_json.write_text('{"items": [{"id": 1, "label": "ok"}]}', encoding="utf-8")
+    assert scanner.scan(normal_json, default_config) == []
+
+    # Malformed JSON must report DS-DATA-006
+    bad_json = temp_dir / "malformed.json"
+    bad_json.write_text('{"unclosed": [1, 2', encoding="utf-8")
+    bad_findings = scanner.scan(bad_json, default_config)
+    assert [f.id for f in bad_findings] == ["DS-DATA-006"]
 
 
 def test_base64_high_entropy_bom_and_unicode_priority(scanner, temp_dir, default_config):
