@@ -173,7 +173,7 @@ The model artifact scanner:
 
 ### Prerequisites
 
-- Python 3.11 or later.
+- Python 3.10 or later.
 - Git.
 - pip.
 - Linux, Windows or macOS.
@@ -198,7 +198,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run DataSecure
-        uses: akashgtub/DataSecure@v1.0.0
+        uses: akashgtub/DataSecure@v1.1.0
 ```
 
 Refer to the repository's `action.yml` for available inputs and outputs.
