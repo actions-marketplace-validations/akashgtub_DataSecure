@@ -7,21 +7,22 @@ and preserves DataSecure exit codes (0, 1, or 2).
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from typing import Dict, List, Optional
+from pathlib import Path
+
 import yaml
 
 from datasecure.configuration.loader import load_config
+from datasecure.core.exceptions import ConfigurationError
 
 VALID_FORMATS = {"console", "json", "html"}
 VALID_SEVERITIES = {"critical", "high", "medium", "low", "info"}
 VALID_BOOLS = {"true", "false"}
 
 
-def _fail_usage(message: str, github_output: Optional[str] = None) -> int:
+def _fail_usage(message: str, github_output: str | None = None) -> int:
     print(f"::error::{message}", file=sys.stderr)
     if github_output:
         with open(github_output, "a", encoding="utf-8") as fh:
@@ -36,7 +37,7 @@ def _fail_usage(message: str, github_output: Optional[str] = None) -> int:
     return 2
 
 
-def _parse_bool(raw: str, name: str) -> Optional[bool]:
+def _parse_bool(raw: str, name: str) -> bool | None:
     val = (raw or "false").strip().lower()
     if val not in VALID_BOOLS:
         return None
@@ -69,9 +70,9 @@ def _build_merged_config(
 
 
 def _write_github_outputs(
-    github_output: Optional[str],
-    github_summary: Optional[str],
-    summary: Dict[str, int],
+    github_output: str | None,
+    github_summary: str | None,
+    summary: dict[str, int],
     exit_code: int,
     report_path: str,
     threshold: str,
@@ -158,10 +159,10 @@ def main() -> int:
         if exclude_dirs_raw:
             try:
                 effective_config = str(_build_merged_config(scan_path, config_input, exclude_dirs_raw, tmp_dir))
-            except Exception as exc:
+            except (ConfigurationError, OSError, ValueError, yaml.YAMLError) as exc:
                 return _fail_usage(f"Configuration error: {exc}", github_output)
 
-        base_cmd: List[str] = [cli_exe, "scan"]
+        base_cmd: list[str] = [cli_exe, "scan"]
         if not dataset_input and not model_input:
             base_cmd.append(scan_path)
         if dataset_input:
@@ -219,13 +220,14 @@ def main() -> int:
                     return 2
                 resolved_report = str(out_file)
 
-        summary_data: Dict[str, int] = {}
+        summary_data: dict[str, int] = {}
         if temp_json.is_file():
             try:
                 parsed = json.loads(temp_json.read_text(encoding="utf-8"))
-                summary_data = parsed.get("summary", {}) or {}
-            except Exception:
-                summary_data = {}
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                parsed = None
+            if isinstance(parsed, dict) and isinstance(parsed.get("summary"), dict):
+                summary_data = parsed["summary"]
 
         _write_github_outputs(
             github_output=github_output,
