@@ -12,9 +12,9 @@ from datasecure.configuration.loader import load_config
 __all__ = [
     "DataSecureConfig",
     "DatasetScannerConfig",
+    "LLMScannerConfig",
     "ModelScannerConfig",
     "SourceCodeScannerConfig",
-    "LLMScannerConfig",
     "load_config",
 ]
 

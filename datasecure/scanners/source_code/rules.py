@@ -1,9 +1,8 @@
 """AST-based security rules and visitor for Python AI/ML source code."""
 
 import ast
-from pathlib import Path
 import re
-from typing import Dict, List, Optional, Set, Tuple
+from pathlib import Path
 
 from datasecure.configuration.config import DataSecureConfig
 from datasecure.core.models import Finding, Severity
@@ -19,7 +18,7 @@ AI_KEY_PATTERNS = [
 ]
 
 # Variable names commonly used for hardcoded secrets in source code
-SENSITIVE_VAR_NAMES: Set[str] = {
+SENSITIVE_VAR_NAMES: set[str] = {
     "api_key",
     "apikey",
     "api_token",
@@ -43,7 +42,7 @@ SENSITIVE_VAR_NAMES: Set[str] = {
 }
 
 # Suspicious variables suggesting AI model outputs
-MODEL_OUTPUT_NAMES: Set[str] = {
+MODEL_OUTPUT_NAMES: set[str] = {
     "response",
     "completion",
     "output",
@@ -58,7 +57,7 @@ MODEL_OUTPUT_NAMES: Set[str] = {
 
 def _get_call_func_name(node: ast.Call) -> str:
     """Recursively resolve full attribute chain, e.g. 'tf.keras.models.load_model'."""
-    parts: List[str] = []
+    parts: list[str] = []
     curr = node.func
     while isinstance(curr, ast.Attribute):
         parts.append(curr.attr)
@@ -69,7 +68,7 @@ def _get_call_func_name(node: ast.Call) -> str:
     return ".".join(parts)
 
 
-def _get_kwarg(node: ast.Call, arg_name: str) -> Optional[ast.keyword]:
+def _get_kwarg(node: ast.Call, arg_name: str) -> ast.keyword | None:
     """Retrieve keyword argument from Call node if present."""
     for kw in node.keywords:
         if kw.arg == arg_name:
@@ -87,12 +86,12 @@ def _is_falsy_constant(node: ast.AST) -> bool:
     return isinstance(node, ast.Constant) and node.value is False
 
 
-def _extract_target_names(target: ast.AST) -> List[str]:
+def _extract_target_names(target: ast.AST) -> list[str]:
     """Recursively collect bound variable names from assignment or loop targets."""
     if isinstance(target, ast.Name):
         return [target.id]
     if isinstance(target, (ast.Tuple, ast.List)):
-        names: List[str] = []
+        names: list[str] = []
         for elt in target.elts:
             names.extend(_extract_target_names(elt))
         return names
@@ -101,9 +100,9 @@ def _extract_target_names(target: ast.AST) -> List[str]:
     return []
 
 
-def _extract_arg_names(args: ast.arguments) -> List[str]:
+def _extract_arg_names(args: ast.arguments) -> list[str]:
     """Collect all parameter names declared on a function or lambda."""
-    names: List[str] = []
+    names: list[str] = []
     for group in (args.posonlyargs, args.args, args.kwonlyargs):
         for arg in group:
             names.append(arg.arg)
@@ -117,21 +116,21 @@ def _extract_arg_names(args: ast.arguments) -> List[str]:
 class SourceCodeSecurityVisitor(ast.NodeVisitor):
     """AST visitor implementing static security checks for AI source code."""
 
-    def __init__(self, file_path: Path, source_lines: List[str], config: DataSecureConfig):
+    def __init__(self, file_path: Path, source_lines: list[str], config: DataSecureConfig):
         self.file_path = str(file_path)
         self.source_lines = source_lines
         self.config = config
-        self.findings: List[Finding] = []
-        self._seen_findings: Set[Tuple[str, Optional[int]]] = set()
+        self.findings: list[Finding] = []
+        self._seen_findings: set[tuple[str, int | None]] = set()
         # Lexical scope stack mapping local identifier -> canonical import path (or None if shadowed)
-        self._scopes: List[Dict[str, Optional[str]]] = [{}]
-        self._class_scope_indices: Set[int] = set()
+        self._scopes: list[dict[str, str | None]] = [{}]
+        self._class_scope_indices: set[int] = set()
 
-    def _bind_name(self, local_name: str, target: Optional[str]) -> None:
+    def _bind_name(self, local_name: str, target: str | None) -> None:
         """Bind or shadow a name in the innermost lexical scope."""
         self._scopes[-1][local_name] = target
 
-    def _lookup_binding(self, local_name: str) -> Tuple[bool, Optional[str]]:
+    def _lookup_binding(self, local_name: str) -> tuple[bool, str | None]:
         """Look up a local name across enclosing LEGB lexical scopes (skipping outer ClassDef scopes).
 
         Returns:
@@ -146,9 +145,9 @@ class SourceCodeSecurityVisitor(ast.NodeVisitor):
                 return True, scope[local_name]
         return False, None
 
-    def _resolve_expr_chain(self, expr: ast.AST) -> Optional[str]:
+    def _resolve_expr_chain(self, expr: ast.AST) -> str | None:
         """Resolve a Name or Attribute chain using active import/alias bindings."""
-        parts: List[str] = []
+        parts: list[str] = []
         curr = expr
         while isinstance(curr, ast.Attribute):
             parts.append(curr.attr)
@@ -172,7 +171,7 @@ class SourceCodeSecurityVisitor(ast.NodeVisitor):
         resolved = self._resolve_expr_chain(node.func)
         return resolved if resolved is not None else ""
 
-    def _update_binding_from_value(self, target: ast.AST, value: Optional[ast.AST]) -> None:
+    def _update_binding_from_value(self, target: ast.AST, value: ast.AST | None) -> None:
         """Propagate alias copies or shadow overwritten local bindings."""
         if isinstance(target, ast.Name):
             if value is not None and isinstance(value, (ast.Name, ast.Attribute)):
@@ -222,7 +221,7 @@ class SourceCodeSecurityVisitor(ast.NodeVisitor):
             local_name = alias.asname or alias.name
             self._bind_name(local_name, f"{node.module}.{alias.name}")
 
-    def _visit_function_like(self, node: ast.AST, name: str, args: ast.arguments, body: List[ast.stmt], decorators: List[ast.expr]) -> None:
+    def _visit_function_like(self, node: ast.AST, name: str, args: ast.arguments, body: list[ast.stmt], decorators: list[ast.expr]) -> None:
         for dec in decorators:
             self.visit(dec)
         for default in args.defaults:
@@ -330,7 +329,7 @@ class SourceCodeSecurityVisitor(ast.NodeVisitor):
             for name in _extract_target_names(target):
                 self._bind_name(name, None)
 
-    def _visit_comprehension(self, generators: List[ast.comprehension], exprs: List[ast.expr]) -> None:
+    def _visit_comprehension(self, generators: list[ast.comprehension], exprs: list[ast.expr]) -> None:
         """Track comprehension loop targets in an isolated scope to avoid false positives."""
         self._scopes.append({})
         try:
@@ -496,9 +495,7 @@ class SourceCodeSecurityVisitor(ast.NodeVisitor):
             # Check if an argument refers to a variable commonly holding LLM output
             if node.args:
                 arg = node.args[0]
-                if isinstance(arg, ast.Name) and arg.id.lower() in MODEL_OUTPUT_NAMES:
-                    is_model_output = True
-                elif isinstance(arg, ast.Attribute) and arg.attr.lower() in MODEL_OUTPUT_NAMES:
+                if isinstance(arg, ast.Name) and arg.id.lower() in MODEL_OUTPUT_NAMES or isinstance(arg, ast.Attribute) and arg.attr.lower() in MODEL_OUTPUT_NAMES:
                     is_model_output = True
 
             sev = Severity.CRITICAL if is_model_output else Severity.HIGH
@@ -615,8 +612,12 @@ class SourceCodeSecurityVisitor(ast.NodeVisitor):
         var_name = raw_name.lower()
 
         # 1. Hardcoded secrets check on variable assignment
-        if self.config.source_code.check_hardcoded_secrets:
-            if var_name in SENSITIVE_VAR_NAMES and isinstance(value, ast.Constant) and isinstance(value.value, str):
+        if (
+            self.config.source_code.check_hardcoded_secrets
+            and var_name in SENSITIVE_VAR_NAMES
+            and isinstance(value, ast.Constant)
+            and isinstance(value.value, str)
+        ):
                 val_str = value.value
                 # Filter out placeholders or env var names like "$OPENAI_API_KEY"
                 if len(val_str) >= 8 and not val_str.startswith("$"):
@@ -642,9 +643,12 @@ class SourceCodeSecurityVisitor(ast.NodeVisitor):
                     )
 
         # 2. Prompt injection sink check (f-string with dynamic interpolation in system prompts)
-        if self.config.source_code.check_prompt_injection_sinks:
-            if any(term in var_name for term in ["system_prompt", "sys_prompt", "prompt_template"]):
-                if isinstance(value, ast.JoinedStr) and any(isinstance(v, ast.FormattedValue) for v in value.values):
+        if (
+            self.config.source_code.check_prompt_injection_sinks
+            and any(term in var_name for term in ["system_prompt", "sys_prompt", "prompt_template"])
+            and isinstance(value, ast.JoinedStr)
+            and any(isinstance(v, ast.FormattedValue) for v in value.values)
+        ):
                     self.add_finding(
                         Finding(
                             id="DS-SRC-007",

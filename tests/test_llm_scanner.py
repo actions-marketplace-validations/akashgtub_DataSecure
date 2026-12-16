@@ -1,13 +1,13 @@
 """Unit and integration tests for LLMScanner and active non-destructive LLMProbeRunner."""
 
-from contextlib import contextmanager
 import http.client
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 import socket
 import threading
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import MagicMock, patch
+
 import pytest
 import yaml
 from typer.testing import CliRunner
@@ -18,9 +18,8 @@ from datasecure.core.engine import ScanEngine
 from datasecure.core.models import Severity
 from datasecure.scanners.llm.prober import (
     LLMProbeRunner,
-    SSRFValidationError,
-    _PinnedHTTPConnection,
     _extract_text_from_response,
+    _PinnedHTTPConnection,
     validate_endpoint_url,
 )
 from datasecure.scanners.llm.rules import redact_secrets_in_text

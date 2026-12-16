@@ -3,13 +3,12 @@
 import html
 import json
 from pathlib import Path
-from typing import Dict, Optional
 
 from datasecure import __version__
 from datasecure.core.exceptions import DataSecureError
 from datasecure.core.models import Finding, ScanResult, Severity
 
-_SEVERITY_STYLES: Dict[Severity, str] = {
+_SEVERITY_STYLES: dict[Severity, str] = {
     Severity.CRITICAL: "background:#4c1d95;color:#f5f3ff;border:1px solid #8b5cf6;",
     Severity.HIGH: "background:#7f1d1d;color:#fef2f2;border:1px solid #ef4444;",
     Severity.MEDIUM: "background:#78350f;color:#fffbeb;border:1px solid #f59e0b;",
@@ -90,12 +89,39 @@ def generate_html_report(result: ScanResult) -> str:
 
     if sorted_findings:
         findings_body = "\n".join(_render_finding_card(f) for f in sorted_findings)
+    elif result.scan_errors:
+        findings_body = (
+            '<div class="empty-state" style="border-color:#f59e0b;">'
+            '<h3 style="color:#fbbf24;">Scan Incomplete</h3>'
+            "<p>No security findings were recorded, but one or more targets encountered scan errors.</p>"
+            "</div>"
+        )
     else:
         findings_body = (
             '<div class="empty-state">'
             "<h3>No Security Issues Detected</h3>"
             "<p>All scanned targets passed DataSecure checks with zero findings.</p>"
             "</div>"
+        )
+
+    errors_section = ""
+    if result.scan_errors:
+        error_cards = "\n".join(
+            f'<div class="finding-card" style="border-left: 4px solid #f59e0b;">'
+            f'<div class="finding-header">'
+            f'<span class="badge" style="background:#f59e0b;color:#0f172a;">SCAN ERROR</span>'
+            f'<span class="finding-title">{html.escape(err.category)}</span>'
+            f"</div>"
+            f'<div class="finding-meta"><strong>File:</strong> <code>{html.escape(err.file_path)}</code></div>'
+            f'<p>{html.escape(err.message)}</p>'
+            f"</div>"
+            for err in result.scan_errors
+        )
+        errors_section = (
+            f"<section>\n"
+            f"      <h2>Scan Errors ({len(result.scan_errors)})</h2>\n"
+            f"      {error_cards}\n"
+            f"    </section>"
         )
 
     timestamp_str = html.escape(result.timestamp.isoformat())
@@ -229,7 +255,10 @@ def generate_html_report(result: ScanResult) -> str:
       <div class="stat-card"><div class="stat-label">Medium</div><div class="stat-value" style="color:#fbbf24">{s.medium_count}</div></div>
       <div class="stat-card"><div class="stat-label">Low</div><div class="stat-value" style="color:#60a5fa">{s.low_count}</div></div>
       <div class="stat-card"><div class="stat-label">Info</div><div class="stat-value" style="color:#22d3ee">{s.info_count}</div></div>
+      <div class="stat-card"><div class="stat-label">Scan Errors</div><div class="stat-value" style="color:#fbbf24">{len(result.scan_errors)}</div></div>
     </section>
+
+    {errors_section}
 
     <section>
       <h2>Findings ({len(sorted_findings)})</h2>
@@ -245,7 +274,7 @@ def generate_html_report(result: ScanResult) -> str:
 """
 
 
-def write_report(result: ScanResult, fmt: str, output_path: Optional[Path] = None) -> str:
+def write_report(result: ScanResult, fmt: str, output_path: Path | None = None) -> str:
     """Render a ScanResult in the requested format ('json' or 'html') and optionally save it."""
     fmt_lower = fmt.strip().lower()
     if fmt_lower == "json":

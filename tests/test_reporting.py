@@ -1,7 +1,7 @@
 """Unit and integration tests for JSON and HTML report generation and CLI integration."""
 
 import json
-from pathlib import Path
+
 import pytest
 from typer.testing import CliRunner
 

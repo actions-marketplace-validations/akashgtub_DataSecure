@@ -2,10 +2,9 @@
 
 import math
 import re
-from typing import Dict, List, Optional, Tuple
 
 # Pre-compiled regex patterns for sensitive credentials & tokens
-SECRET_PATTERNS: Dict[str, Tuple[re.Pattern, str, str]] = {
+SECRET_PATTERNS: dict[str, tuple[re.Pattern, str, str]] = {
     "OpenAI API Key": (
         re.compile(r"\b(sk-[a-zA-Z0-9_-]{20,})\b"),
         "Critical API key exposure allowing unauthorized LLM usage and billing.",
@@ -39,7 +38,7 @@ SECRET_PATTERNS: Dict[str, Tuple[re.Pattern, str, str]] = {
 }
 
 # Pre-compiled regex patterns for PII
-PII_PATTERNS: Dict[str, Tuple[re.Pattern, str, str]] = {
+PII_PATTERNS: dict[str, tuple[re.Pattern, str, str]] = {
     "Email Address": (
         re.compile(r"(?<![a-zA-Z0-9_.+-])[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+\b"),
         "Personal email address detected in dataset.",
@@ -76,7 +75,7 @@ SUSPICIOUS_UNICODE_CHARS = {
 }
 
 # Potential data poisoning / instruction injection patterns in dataset text
-POISONING_TRIGGER_PATTERNS: List[Tuple[re.Pattern, str]] = [
+POISONING_TRIGGER_PATTERNS: list[tuple[re.Pattern, str]] = [
     (
         re.compile(r"(?i)\b(ignore\s+(all\s+)?previous\s+instructions)\b"),
         "Instruction injection override indicator ('ignore previous instructions')",
@@ -115,7 +114,7 @@ def calculate_shannon_entropy(text: str) -> float:
     if not text:
         return 0.0
     length = len(text)
-    freq: Dict[str, int] = {}
+    freq: dict[str, int] = {}
     for char in text:
         freq[char] = freq.get(char, 0) + 1
     entropy = 0.0
@@ -141,9 +140,9 @@ def luhn_checksum_valid(number_str: str) -> bool:
     return checksum % 10 == 0
 
 
-def detect_high_entropy_strings(text: str, min_len: int = 24, max_len: int = 80, threshold: float = 4.5) -> List[str]:
+def detect_high_entropy_strings(text: str, min_len: int = 24, max_len: int = 80, threshold: float = 4.5) -> list[str]:
     """Identify candidate high-entropy tokens that may represent raw secrets or hashes."""
-    candidates: List[str] = []
+    candidates: list[str] = []
     if min_len < 1 or max_len < min_len:
         return candidates
     # Tokenize words containing alphanumeric, hyphen, underscore, +, /, = without \b truncation on symbols
@@ -159,13 +158,13 @@ def detect_high_entropy_strings(text: str, min_len: int = 24, max_len: int = 80,
     return candidates
 
 
-def find_suspicious_unicode(text: str) -> List[Tuple[str, str, int]]:
+def find_suspicious_unicode(text: str) -> list[tuple[str, str, int]]:
     """Scan text for invisible or Trojan Source bidirectional override characters.
 
     Returns:
         List of (char_repr, description, character_index)
     """
-    findings: List[Tuple[str, str, int]] = []
+    findings: list[tuple[str, str, int]] = []
     for idx, char in enumerate(text):
         if char in SUSPICIOUS_UNICODE_CHARS:
             desc = SUSPICIOUS_UNICODE_CHARS[char]

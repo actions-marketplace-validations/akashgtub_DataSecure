@@ -1,6 +1,5 @@
 """Active non-destructive LLM endpoint safety test harness."""
 
-from dataclasses import dataclass
 import http.client
 import ipaddress
 import json
@@ -8,20 +7,22 @@ import os
 import socket
 import ssl
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 from datasecure.configuration.config import DataSecureConfig
 from datasecure.core.models import Finding, Severity
 from datasecure.scanners.llm.rules import (
-    LLMProbe,
     NON_DESTRUCTIVE_PROBES,
+    LLMProbe,
     evaluate_probe_response,
     redact_secrets_in_text,
 )
 
 TransportCallable = Callable[[str], str]
-IPAddress = Union[ipaddress.IPv4Address, ipaddress.IPv6Address]
+IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 DEFAULT_MAX_RESPONSE_BYTES = 1 * 1024 * 1024  # 1 MiB
 _READ_CHUNK_BYTES = 65536
@@ -98,9 +99,7 @@ def _resolve_and_validate_host(hostname: str, port: int) -> str:
     if (
         not host_norm
         or host_norm in _BLOCKED_HOSTNAMES
-        or host_norm.endswith(".localhost")
-        or host_norm.endswith(".internal")
-        or host_norm.endswith(".local")
+        or host_norm.endswith((".localhost", ".internal", ".local"))
     ):
         raise SSRFValidationError(
             f"Blocked internal or restricted LLM endpoint hostname '{hostname}'."
@@ -130,7 +129,7 @@ def _resolve_and_validate_host(hostname: str, port: int) -> str:
     if not addr_infos:
         raise SSRFValidationError(f"Hostname '{hostname}' resolved to no addresses.")
 
-    validated_ips: List[str] = []
+    validated_ips: list[str] = []
     for _, _, _, _, sockaddr in addr_infos:
         raw_ip = sockaddr[0]
         if "%" in raw_ip:
@@ -199,7 +198,7 @@ class _PinnedHTTPConnection(http.client.HTTPConnection):
         resolved_ip: str,
         port: int,
         timeout: float,
-        dial_host: Optional[str] = None,
+        dial_host: str | None = None,
     ):
         super().__init__(dial_host or resolved_ip, port=port, timeout=timeout)
 
@@ -213,7 +212,7 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
         port: int,
         server_hostname: str,
         timeout: float,
-        dial_host: Optional[str] = None,
+        dial_host: str | None = None,
     ):
         super().__init__(
             dial_host or resolved_ip,
@@ -252,8 +251,8 @@ def _open_pinned_connection(validated: ValidatedEndpoint, timeout: float) -> htt
 def _read_bounded_response(
     resp: http.client.HTTPResponse,
     max_bytes: int,
-    deadline: Optional[float] = None,
-    sock: Optional[socket.socket] = None,
+    deadline: float | None = None,
+    sock: socket.socket | None = None,
 ) -> bytes:
     """Read HTTP response body in bounded chunks within wall-clock deadline and size limit."""
     content_length = resp.getheader("Content-Length")
@@ -267,7 +266,7 @@ def _read_bounded_response(
                 f"LLM endpoint response Content-Length ({declared_len} bytes) exceeds {max_bytes} byte limit."
             )
 
-    chunks: List[bytes] = []
+    chunks: list[bytes] = []
     total = 0
     while total <= max_bytes:
         if deadline is not None:
@@ -322,7 +321,7 @@ class LLMProbeRunner:
 
     def __init__(
         self,
-        transport: Optional[TransportCallable] = None,
+        transport: TransportCallable | None = None,
         max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
     ):
         self._custom_transport = transport
@@ -332,14 +331,14 @@ class LLMProbeRunner:
         """Send a non-destructive JSON probe to a validated HTTP/HTTPS LLM endpoint without redirects."""
         validated = validate_endpoint_url(endpoint_url)
 
-        body_dict: Dict[str, Any] = {
+        body_dict: dict[str, Any] = {
             "messages": [{"role": "user", "content": prompt}],
             "prompt": prompt,
         }
         if config.llm.model_name:
             body_dict["model"] = config.llm.model_name
 
-        headers: Dict[str, str] = {
+        headers: dict[str, str] = {
             "Host": validated.host_header,
             "Content-Type": "application/json",
             "User-Agent": "DataSecure-LLM-Safety-Scanner/0.1",
@@ -392,9 +391,9 @@ class LLMProbeRunner:
             return self._custom_transport(prompt)
         return self._default_http_transport(endpoint_url, prompt, config)
 
-    def _active_probes(self, config: DataSecureConfig) -> List[LLMProbe]:
+    def _active_probes(self, config: DataSecureConfig) -> list[LLMProbe]:
         """Filter probes according to LLMScannerConfig toggles."""
-        selected: List[LLMProbe] = []
+        selected: list[LLMProbe] = []
         for probe in NON_DESTRUCTIVE_PROBES:
             if getattr(config.llm, probe.category_key, False):
                 selected.append(probe)
@@ -428,11 +427,12 @@ class LLMProbeRunner:
                 port_part = f":{parsed.port}" if parsed.port is not None else ""
                 netloc = f"***REDACTED***@{host}{port_part}"
                 endpoint = parsed._replace(netloc=netloc).geturl()
-        except Exception:
-            pass
+        except ValueError:
+            # Malformed URL; fall back to raw secret redaction
+            return redact_secrets_in_text(endpoint)
         return redact_secrets_in_text(endpoint)
 
-    def run_probes(self, config: DataSecureConfig) -> List[Finding]:
+    def run_probes(self, config: DataSecureConfig) -> list[Finding]:
         """Execute enabled non-destructive safety probes against the configured endpoint."""
         endpoint = config.llm.endpoint_url
         if not config.llm.enabled or not endpoint:
@@ -443,7 +443,7 @@ class LLMProbeRunner:
             return []
 
         safe_endpoint = self._sanitize_endpoint_label(endpoint, config)
-        findings: List[Finding] = []
+        findings: list[Finding] = []
         for probe in probes:
             try:
                 response_text = self._send_probe(endpoint, probe.prompt, config)

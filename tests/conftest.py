@@ -1,8 +1,10 @@
 """Pytest fixtures for DataSecure tests."""
 
-import pytest
-from pathlib import Path
 import tempfile
+from pathlib import Path
+
+import pytest
+
 from datasecure.configuration.config import DataSecureConfig
 from datasecure.core.models import Finding, Severity
 

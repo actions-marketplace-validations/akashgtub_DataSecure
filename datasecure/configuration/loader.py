@@ -1,12 +1,11 @@
 """Configuration loader supporting YAML files and sensible defaults."""
 
 from pathlib import Path
-from typing import Optional
+
 import yaml
 
 from datasecure.configuration.config import DataSecureConfig
 from datasecure.core.exceptions import ConfigurationError
-
 
 CONFIG_FILENAMES = [
     ".datasecure.yml",
@@ -16,7 +15,7 @@ CONFIG_FILENAMES = [
 ]
 
 
-def load_config(config_path: Optional[Path] = None, base_dir: Optional[Path] = None) -> DataSecureConfig:
+def load_config(config_path: Path | None = None, base_dir: Path | None = None) -> DataSecureConfig:
     """Load configuration from a specified file, search in base_dir, or return defaults.
 
     Args:
@@ -26,7 +25,7 @@ def load_config(config_path: Optional[Path] = None, base_dir: Optional[Path] = N
     Returns:
         Validated DataSecureConfig instance.
     """
-    target_path: Optional[Path] = None
+    target_path: Path | None = None
     auto_discovered = False
 
     if config_path:

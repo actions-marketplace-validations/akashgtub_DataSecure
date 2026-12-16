@@ -2,10 +2,9 @@
 
 import ast
 import io
-from pathlib import Path
 import stat
 import tokenize
-from typing import List
+from pathlib import Path
 
 from datasecure.configuration.config import DataSecureConfig
 from datasecure.core.models import Finding, Severity
@@ -16,7 +15,7 @@ from datasecure.scanners.source_code.rules import SourceCodeSecurityVisitor
 class SourceCodeScanner(BaseScanner):
     """Static security scanner for Python source code in AI/ML applications."""
 
-    SUPPORTED_EXTENSIONS = {".py"}
+    SUPPORTED_EXTENSIONS = frozenset({".py"})
 
     @property
     def name(self) -> str:
@@ -29,7 +28,7 @@ class SourceCodeScanner(BaseScanner):
     def can_scan(self, path: Path) -> bool:
         return path.is_file() and path.suffix.lower() in self.SUPPORTED_EXTENSIONS
 
-    def scan(self, path: Path, config: DataSecureConfig) -> List[Finding]:
+    def scan(self, path: Path, config: DataSecureConfig) -> list[Finding]:
         """Perform static analysis on Python source file without executing it."""
         if not config.source_code.enabled:
             return []
@@ -65,7 +64,7 @@ class SourceCodeScanner(BaseScanner):
             raw_bytes = path.read_bytes()
             encoding, _ = tokenize.detect_encoding(io.BytesIO(raw_bytes).readline)
             source_code = raw_bytes.decode(encoding, errors="replace")
-        except Exception as e:
+        except (OSError, UnicodeDecodeError, SyntaxError) as e:
             return [
                 Finding(
                     id="DS-SRC-009",

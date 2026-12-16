@@ -1,10 +1,9 @@
 """Unit and integration tests for ModelScanner and static format inspectors."""
 
-import io
 import json
-from pathlib import Path
 import struct
 import zipfile
+
 import pytest
 from typer.testing import CliRunner
 

@@ -1,7 +1,7 @@
 """Unit tests for BaseScanner interface."""
 
 from pathlib import Path
-from typing import List
+
 import pytest
 
 from datasecure.configuration.config import DataSecureConfig
@@ -21,7 +21,7 @@ class DummyScanner(BaseScanner):
     def can_scan(self, path: Path) -> bool:
         return path.suffix == ".dummy"
 
-    def scan(self, path: Path, config: DataSecureConfig) -> List[Finding]:
+    def scan(self, path: Path, config: DataSecureConfig) -> list[Finding]:
         return []
 
 

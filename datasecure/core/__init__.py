@@ -1,20 +1,21 @@
 """Core exports."""
 
-from datasecure.core.models import Finding, ScanResult, ScanSummary, Severity
 from datasecure.core.exceptions import (
     ConfigurationError,
     DataSecureError,
     InvalidTargetError,
     ScanExecutionError,
 )
+from datasecure.core.models import Finding, ScanError, ScanResult, ScanSummary, Severity
 
 __all__ = [
-    "Severity",
-    "Finding",
-    "ScanSummary",
-    "ScanResult",
-    "DataSecureError",
     "ConfigurationError",
-    "ScanExecutionError",
+    "DataSecureError",
+    "Finding",
     "InvalidTargetError",
+    "ScanError",
+    "ScanExecutionError",
+    "ScanResult",
+    "ScanSummary",
+    "Severity",
 ]

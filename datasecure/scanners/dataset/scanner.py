@@ -3,10 +3,10 @@
 import csv
 import hashlib
 import json
-from pathlib import Path
 import stat
 import sys
-from typing import Any, Dict, List, Optional, Set
+from pathlib import Path
+from typing import Any
 
 from datasecure.configuration.config import DataSecureConfig
 from datasecure.core.models import Finding, Severity
@@ -25,7 +25,7 @@ from datasecure.scanners.dataset.rules import (
 class DatasetScanner(BaseScanner):
     """Scanner for dataset files (CSV, TSV, JSON, JSONL, TXT)."""
 
-    SUPPORTED_EXTENSIONS = {".csv", ".tsv", ".json", ".jsonl", ".txt"}
+    SUPPORTED_EXTENSIONS = frozenset({".csv", ".tsv", ".json", ".jsonl", ".txt"})
     MAX_FINDINGS_PER_RULE = 5  # Limit individual findings per rule to prevent flooding
 
     @property
@@ -39,7 +39,7 @@ class DatasetScanner(BaseScanner):
     def can_scan(self, path: Path) -> bool:
         return path.is_file() and path.suffix.lower() in self.SUPPORTED_EXTENSIONS
 
-    def scan(self, path: Path, config: DataSecureConfig) -> List[Finding]:
+    def scan(self, path: Path, config: DataSecureConfig) -> list[Finding]:
         if not config.dataset.enabled:
             return []
 
@@ -88,13 +88,13 @@ class DatasetScanner(BaseScanner):
         path: Path,
         line_num: int,
         config: DataSecureConfig,
-        findings_counter: Dict[str, int],
-    ) -> List[Finding]:
+        findings_counter: dict[str, int],
+    ) -> list[Finding]:
         """Inspect a single piece of text for credentials, PII, unicode anomalies, and poisoning."""
-        findings: List[Finding] = []
+        findings: list[Finding] = []
 
         # 1. Secret & Credential Checks
-        matched_secret_values: List[str] = []
+        matched_secret_values: list[str] = []
         if config.dataset.check_secrets:
             for rule_name, (pattern, expl, rem) in SECRET_PATTERNS.items():
                 rule_id = f"DS-DATA-SEC-{rule_name.replace(' ', '_').upper()}"
@@ -248,13 +248,13 @@ class DatasetScanner(BaseScanner):
 
         return findings
 
-    def _scan_csv(self, path: Path, config: DataSecureConfig, delimiter: str = ",") -> List[Finding]:
+    def _scan_csv(self, path: Path, config: DataSecureConfig, delimiter: str = ",") -> list[Finding]:
         """Stream and inspect CSV/TSV dataset row by row."""
-        findings: List[Finding] = []
-        findings_counter: Dict[str, int] = {}
-        seen_hashes: Set[str] = set()
+        findings: list[Finding] = []
+        findings_counter: dict[str, int] = {}
+        seen_hashes: set[str] = set()
         duplicate_count = 0
-        expected_cols: Optional[int] = None
+        expected_cols: int | None = None
 #try to open the file
         try:
             csv.field_size_limit(min(sys.maxsize, 10 * 1024 * 1024))
@@ -304,7 +304,7 @@ class DatasetScanner(BaseScanner):
                         self._scan_text_content(row_text, path, line_idx, config, findings_counter)
                     )
 
-        except Exception as e:
+        except (OSError, ValueError, RuntimeError, TypeError, csv.Error) as e:
             findings.append(
                 Finding(
                     id="DS-DATA-006",
@@ -339,11 +339,11 @@ class DatasetScanner(BaseScanner):
 
         return findings
 
-    def _scan_jsonl(self, path: Path, config: DataSecureConfig) -> List[Finding]:
+    def _scan_jsonl(self, path: Path, config: DataSecureConfig) -> list[Finding]:
         """Stream and inspect JSONL dataset line by line."""
-        findings: List[Finding] = []
-        findings_counter: Dict[str, int] = {}
-        seen_hashes: Set[str] = set()
+        findings: list[Finding] = []
+        findings_counter: dict[str, int] = {}
+        seen_hashes: set[str] = set()
         duplicate_count = 0
 
         try:
@@ -401,7 +401,7 @@ class DatasetScanner(BaseScanner):
                         self._scan_text_content(text_to_scan, path, line_idx, config, findings_counter)
                     )
 
-        except Exception as e:
+        except (OSError, ValueError, RuntimeError, TypeError, csv.Error) as e:
             findings.append(
                 Finding(
                     id="DS-DATA-006",
@@ -453,15 +453,14 @@ class DatasetScanner(BaseScanner):
                 depth += 1
                 if depth > max_depth:
                     return True
-            elif ch in "}]":
-                if depth > 0:
-                    depth -= 1
+            elif ch in "}]" and depth > 0:
+                depth -= 1
         return False
 
-    def _scan_json(self, path: Path, config: DataSecureConfig) -> List[Finding]:
+    def _scan_json(self, path: Path, config: DataSecureConfig) -> list[Finding]:
         """Safely inspect JSON dataset files."""
-        findings: List[Finding] = []
-        findings_counter: Dict[str, int] = {}
+        findings: list[Finding] = []
+        findings_counter: dict[str, int] = {}
 
         try:
             with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
@@ -518,7 +517,7 @@ class DatasetScanner(BaseScanner):
 
             # Duplicate check for JSON datasets containing arrays of records
             if config.dataset.check_duplicates and isinstance(parsed, list):
-                seen_hashes: Set[str] = set()
+                seen_hashes: set[str] = set()
                 duplicate_count = 0
                 for item in parsed[: config.dataset.max_rows_to_sample]:
                     try:
@@ -558,7 +557,7 @@ class DatasetScanner(BaseScanner):
                     self._scan_text_content(text, path, idx, config, findings_counter)
                 )
 
-        except Exception as e:
+        except (OSError, ValueError, RuntimeError, TypeError, csv.Error) as e:
             findings.append(
                 Finding(
                     id="DS-DATA-006",
@@ -574,10 +573,10 @@ class DatasetScanner(BaseScanner):
 
         return findings
 
-    def _extract_json_strings(self, obj: Any, max_items: int) -> List[str]:
+    def _extract_json_strings(self, obj: Any, max_items: int) -> list[str]:
         """Iteratively extract strings and scalar key-value pairs from decoded JSON."""
-        extracted_strings: List[str] = []
-        stack: List[Any] = [obj]
+        extracted_strings: list[str] = []
+        stack: list[Any] = [obj]
         while stack and len(extracted_strings) < max_items:
             curr = stack.pop()
             if isinstance(curr, str):
@@ -592,15 +591,14 @@ class DatasetScanner(BaseScanner):
                     if isinstance(v, (dict, list)) or (isinstance(v, str) and not isinstance(k, str)):
                         stack.append(v)
             elif isinstance(curr, list):
-                for item in reversed(curr):
-                    stack.append(item)
+                stack.extend(reversed(curr))
         return extracted_strings
 
-    def _scan_txt(self, path: Path, config: DataSecureConfig) -> List[Finding]:
+    def _scan_txt(self, path: Path, config: DataSecureConfig) -> list[Finding]:
         """Stream and inspect plain text dataset line by line."""
-        findings: List[Finding] = []
-        findings_counter: Dict[str, int] = {}
-        seen_hashes: Set[str] = set()
+        findings: list[Finding] = []
+        findings_counter: dict[str, int] = {}
+        seen_hashes: set[str] = set()
         duplicate_count = 0
 
         try:
@@ -624,7 +622,7 @@ class DatasetScanner(BaseScanner):
                         self._scan_text_content(line_stripped, path, line_idx, config, findings_counter)
                     )
 
-        except Exception as e:
+        except (OSError, ValueError, RuntimeError, TypeError, csv.Error) as e:
             findings.append(
                 Finding(
                     id="DS-DATA-006",

@@ -1,9 +1,9 @@
 """Static Model Security Scanner for AI/ML model artifacts."""
 
-from pathlib import Path
 import stat
-from typing import List
 import zipfile
+from pathlib import Path
+from typing import ClassVar
 
 from datasecure.configuration.config import DataSecureConfig
 from datasecure.core.models import Finding, Severity
@@ -25,7 +25,7 @@ class ModelScanner(BaseScanner):
     Strict zero-execution guarantee: models are never imported, loaded, or executed.
     """
 
-    SUPPORTED_EXTENSIONS = {
+    SUPPORTED_EXTENSIONS: ClassVar[set[str]] = {
         ".pkl",
         ".pickle",
         ".pt",
@@ -50,7 +50,7 @@ class ModelScanner(BaseScanner):
     def can_scan(self, path: Path) -> bool:
         return path.is_file() and path.suffix.lower() in self.SUPPORTED_EXTENSIONS
 
-    def scan(self, path: Path, config: DataSecureConfig) -> List[Finding]:
+    def scan(self, path: Path, config: DataSecureConfig) -> list[Finding]:
         if not config.model.enabled:
             return []
 
@@ -85,7 +85,7 @@ class ModelScanner(BaseScanner):
         try:
             with open(path, "rb") as f:
                 head_sample = f.read(512)
-        except Exception as e:
+        except (OSError, ValueError, RuntimeError, TypeError, EOFError) as e:
             return [
                 Finding(
                     id="DS-MOD-005",
@@ -127,7 +127,7 @@ class ModelScanner(BaseScanner):
                 return []
             try:
                 return self._scan_bounded_pickle(path)
-            except Exception as e:
+            except (OSError, ValueError, RuntimeError, TypeError, EOFError) as e:
                 return [
                     Finding(
                         id="DS-MOD-005",
@@ -148,17 +148,15 @@ class ModelScanner(BaseScanner):
                 return inspect_pytorch_model(path, check_pickle_safety=config.model.check_pickle_safety)
 
             # Check if pickle stream (protocol 2-5 \x80, or protocol 0/1 '(' or GLOBAL 'c<mod>\n')
-            is_pickle_header = (
-                head_sample.startswith(b"\x80")
-                or head_sample.startswith(b"(")
-                or (head_sample.startswith(b"c") and b"\n" in head_sample[:128])
+            is_pickle_header = head_sample.startswith((b"\x80", b"(")) or (
+                head_sample.startswith(b"c") and b"\n" in head_sample[:128]
             )
             if is_pickle_header:
                 if not config.model.check_pickle_safety:
                     return []
                 try:
                     return self._scan_bounded_pickle(path)
-                except Exception as e:
+                except (OSError, ValueError, RuntimeError, TypeError, EOFError) as e:
                     return [
                         Finding(
                             id="DS-MOD-005",
@@ -177,7 +175,7 @@ class ModelScanner(BaseScanner):
 
         return []
 
-    def _scan_bounded_pickle(self, path: Path, max_bytes: int = 50 * 1024 * 1024) -> List[Finding]:
+    def _scan_bounded_pickle(self, path: Path, max_bytes: int = 50 * 1024 * 1024) -> list[Finding]:
         """Inspect a raw pickle artifact up to max_bytes and report DS-MOD-007 if truncated."""
         with open(path, "rb") as f:
             raw_data = f.read(max_bytes + 1)

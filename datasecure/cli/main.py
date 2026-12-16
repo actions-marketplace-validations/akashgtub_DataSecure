@@ -1,11 +1,16 @@
 """Typer CLI interface for DataSecure."""
 
 from pathlib import Path
-from typing import Optional
+
 import typer
 
 from datasecure import __version__
-from datasecure.cli.formatters import format_finding, format_summary, print_banner, print_summary
+from datasecure.cli.formatters import (
+    format_finding,
+    format_summary,
+    print_banner,
+    print_summary,
+)
 from datasecure.configuration.loader import load_config
 from datasecure.core.engine import ScanEngine
 from datasecure.core.exceptions import DataSecureError
@@ -28,22 +33,22 @@ def version() -> None:
 @app.command()
 def scan(
     target: str = typer.Argument(".", help="Target directory or file to scan"),
-    dataset: Optional[str] = typer.Option(None, "--dataset", "-d", help="Scan a specific dataset file"),
-    model: Optional[str] = typer.Option(None, "--model", "-m", help="Scan a specific model file or directory"),
+    dataset: str | None = typer.Option(None, "--dataset", "-d", help="Scan a specific dataset file"),
+    model: str | None = typer.Option(None, "--model", "-m", help="Scan a specific model file or directory"),
     llm: bool = typer.Option(False, "--llm", help="Run LLM configuration and active safety checks"),
-    endpoint: Optional[str] = typer.Option(
+    endpoint: str | None = typer.Option(
         None,
         "--endpoint",
         help="LLM HTTP/HTTPS endpoint URL for non-destructive active safety probing",
     ),
-    config: Optional[str] = typer.Option(None, "--config", "-c", help="Path to custom config YAML"),
-    fail_on: Optional[str] = typer.Option(
+    config: str | None = typer.Option(None, "--config", "-c", help="Path to custom config YAML"),
+    fail_on: str | None = typer.Option(
         None,
         "--fail-on",
         help="Minimum severity level to trigger non-zero exit code: critical, high, medium, low, info",
     ),
     format: str = typer.Option("console", "--format", "-f", help="Output format: console, json, or html"),
-    output: Optional[str] = typer.Option(None, "--output", "-o", help="Write report output to file path"),
+    output: str | None = typer.Option(None, "--output", "-o", help="Write report output to file path"),
     quiet: bool = typer.Option(False, "--quiet", "-q", help="Suppress banner and non-essential output"),
 ) -> None:
     """Scan an AI/ML project, dataset, model, or LLM endpoint for security risks."""
@@ -95,7 +100,7 @@ def scan(
             config_path=Path(config) if config else None,
             base_dir=target_path if target_path.is_dir() else target_path.parent,
         )
-    except Exception as e:
+    except (DataSecureError, OSError, ValueError) as e:
         typer.secho(f"Configuration error: {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=2)
 
@@ -112,7 +117,7 @@ def scan(
     if endpoint:
         cfg.llm.endpoint_url = endpoint
 
-    category: Optional[str] = None
+    category: str | None = None
     if dataset:
         mode_label = "Specific Dataset Scanner"
         category = "dataset"
@@ -163,6 +168,10 @@ def scan(
         typer.secho(f"Report output error: {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=2)
 
+    # Incomplete scan (scan errors) takes precedence with exit code 2
+    if result.scan_errors:
+        raise typer.Exit(code=2)
+
     # Check exit code based on threshold
     has_exceeding_findings = any(f.severity.meets_or_exceeds(threshold) for f in findings)
     if has_exceeding_findings:
@@ -174,15 +183,15 @@ def scan(
 @app.command()
 def report(
     format: str = typer.Option("json", "--format", "-f", help="Report format: json or html"),
-    output: Optional[str] = typer.Option(None, "--output", "-o", help="Output file path"),
-    input: Optional[str] = typer.Option(
+    output: str | None = typer.Option(None, "--output", "-o", help="Output file path"),
+    input: str | None = typer.Option(
         None,
         "--input",
         "-i",
         help="Path to a previously saved JSON scan report to convert/export",
     ),
     target: str = typer.Option(".", "--target", "-t", help="Target directory or file to scan when --input is omitted"),
-    config: Optional[str] = typer.Option(None, "--config", "-c", help="Path to custom config YAML"),
+    config: str | None = typer.Option(None, "--config", "-c", help="Path to custom config YAML"),
 ) -> None:
     """Generate or export security reports from previous scan results or a fresh scan."""
     format_lower = format.strip().lower()
@@ -212,7 +221,7 @@ def report(
                 base_dir=target_path if target_path.is_dir() else target_path.parent,
             )
             result = ScanEngine().scan_path(target_path, cfg)
-        except Exception as e:
+        except (DataSecureError, OSError, ValueError) as e:
             typer.secho(f"Report error: {e}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=2)
 

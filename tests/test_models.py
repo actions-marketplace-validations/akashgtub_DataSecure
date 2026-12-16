@@ -1,6 +1,7 @@
 """Unit tests for core models (Severity, Finding, ScanSummary, ScanResult)."""
 
 import pytest
+
 from datasecure.core.models import Finding, ScanResult, ScanSummary, Severity
 
 
