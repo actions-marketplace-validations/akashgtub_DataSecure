@@ -28,7 +28,7 @@ It provides:
 | Dataset Scanner | Detects PII, secrets and suspicious data. |
 | Python AST Scanner | Analyzes Python code without executing it. |
 | Model Artifact Scanner | Inspects supported ML model files. |
-| LLM Security Scanner | Planned additional LLM configuration checks; implementation needs verification. |
+| LLM Security Scanner | Static LLM configuration, prompt template, and `.env` secret safety checks. |
 
 DataSecure supports local scanning and GitHub Actions integration.
 

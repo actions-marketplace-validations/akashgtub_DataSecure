@@ -2,11 +2,11 @@
 
 ## Supported Versions
 
-DataSecure is currently in Alpha (`0.1.0`) on the `main` branch. Only the latest version on `main` receives security fixes:
+DataSecure is currently at `1.0.0` on the `main` branch. Only the latest version on `main` receives security fixes:
 
 | Version | Supported |
 | :--- | :--- |
-| `0.1.0` (`main`) | Yes |
+| `1.0.x` (`main`) | Yes |
 | Older commits | No |
 
 ## Reporting a Vulnerability
