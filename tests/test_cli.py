@@ -3,6 +3,7 @@
 import re
 
 from typer.testing import CliRunner
+
 from datasecure import __version__
 from datasecure.cli.main import app
 

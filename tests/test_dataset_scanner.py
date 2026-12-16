@@ -2,7 +2,7 @@
 
 import csv
 import json
-from pathlib import Path
+
 import pytest
 from typer.testing import CliRunner
 
@@ -490,7 +490,7 @@ def test_base64_high_entropy_bom_and_unicode_priority(scanner, temp_dir, default
     jsonl_file = temp_dir / "edge.jsonl"
     jsonl_file.write_bytes(
         b"\xef\xbb\xbf"
-        + '{"password": "SyntheticJsonPassword999"}\n'.encode("utf-8")
+        + b'{"password": "SyntheticJsonPassword999"}\n'
         + '{"text": "hi\u200bworld\u202eevil"}\n'.encode("utf-8")
     )
     findings = scanner.scan(jsonl_file, default_config)

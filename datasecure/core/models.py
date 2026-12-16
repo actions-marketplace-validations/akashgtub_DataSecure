@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import List, Optional
+
 from pydantic import BaseModel, Field
 
 
@@ -46,8 +46,8 @@ class Finding(BaseModel):
     severity: Severity = Field(description="Severity rating")
     category: str = Field(description="Category: dataset, model, source_code, llm, or config")
     file_path: str = Field(description="Path to the inspected file")
-    line_number: Optional[int] = Field(default=None, description="Line number if applicable")
-    evidence: Optional[str] = Field(default=None, description="Sanitized excerpt or indicator")
+    line_number: int | None = Field(default=None, description="Line number if applicable")
+    evidence: str | None = Field(default=None, description="Sanitized excerpt or indicator")
     explanation: str = Field(description="Detailed explanation of the risk")
     remediation: str = Field(description="Actionable guidance to remediate the finding")
     is_heuristic: bool = Field(default=False, description="Whether this is a heuristic indicator")
@@ -67,7 +67,7 @@ class ScanSummary(BaseModel):
     @classmethod
     def from_findings(
         cls,
-        findings: List[Finding],
+        findings: list[Finding],
         scanned_targets: int = 0,
         duration: float = 0.0,
     ) -> "ScanSummary":
@@ -90,10 +90,18 @@ class ScanSummary(BaseModel):
         return summary
 
 
+class ScanError(BaseModel):
+    """Represents a non-vulnerability error encountered during scanning."""
+    category: str = Field(description="Category of the scanner or error, e.g. llm")
+    file_path: str = Field(description="Path to the file that could not be scanned")
+    message: str = Field(description="Description of the scan error")
+
+
 class ScanResult(BaseModel):
     """Complete results of a scan execution."""
     project_path: str
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    findings: List[Finding] = Field(default_factory=list)
+    findings: list[Finding] = Field(default_factory=list)
+    scan_errors: list[ScanError] = Field(default_factory=list)
     summary: ScanSummary = Field(default_factory=ScanSummary)
 

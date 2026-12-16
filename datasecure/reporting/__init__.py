@@ -8,8 +8,8 @@ from datasecure.reporting.generator import (
 )
 
 __all__ = [
-    "generate_json_report",
     "generate_html_report",
+    "generate_json_report",
     "load_scan_result_from_json",
     "write_report",
 ]

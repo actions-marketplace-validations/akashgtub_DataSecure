@@ -1,10 +1,10 @@
 """Integration and schema tests for the GitHub Marketplace composite action."""
 
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 import yaml
 
@@ -264,6 +264,7 @@ def test_action_output_injection_and_path_hardening(tmp_path):
 
 def test_write_github_outputs_direct_defense_in_depth(tmp_path):
     import importlib.util
+
     import pytest
 
     spec = importlib.util.spec_from_file_location("run_datasecure_action", ACTION_RUNNER)

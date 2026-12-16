@@ -72,7 +72,7 @@ outputs:
     description: "Number of INFO severity findings detected."
     value: ${{ steps.run-datasecure.outputs.info-count }}
   exit-code:
-    description: "DataSecure CLI exit code (0=clean/below threshold, 1=threshold exceeded, 2=usage/config error)."
+    description: "DataSecure CLI exit code (0=clean/below threshold, 1=threshold exceeded, 2=usage/config/incomplete scan error)."
     value: ${{ steps.run-datasecure.outputs.exit-code }}
   report-path:
     description: "Path to written report file if 'output' was specified."

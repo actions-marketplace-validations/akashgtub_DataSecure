@@ -1,13 +1,15 @@
 """Static LLM configuration and prompt safety scanner."""
 
 import json
-from pathlib import Path
+import re
 import stat
-from typing import Any, Dict, List, Set, Tuple
+from pathlib import Path
+from typing import Any
+
 import yaml
 
 from datasecure.configuration.config import DataSecureConfig
-from datasecure.core.models import Finding, Severity
+from datasecure.core.models import Finding, ScanError, Severity
 from datasecure.scanners.base import BaseScanner
 from datasecure.scanners.dataset.rules import redact_sensitive_value
 from datasecure.scanners.llm.rules import (
@@ -22,7 +24,7 @@ from datasecure.scanners.source_code.rules import AI_KEY_PATTERNS
 class LLMScanner(BaseScanner):
     """Static security scanner for LLM configs, prompt templates, and guardrail settings."""
 
-    SUPPORTED_EXTENSIONS = {".yml", ".yaml", ".json", ".prompt"}
+    SUPPORTED_EXTENSIONS = frozenset({".yml", ".yaml", ".json", ".prompt"})
 
     @property
     def name(self) -> str:
@@ -39,17 +41,34 @@ class LLMScanner(BaseScanner):
             return True
         return path.suffix.lower() in self.SUPPORTED_EXTENSIONS
 
-    def scan(self, path: Path, config: DataSecureConfig) -> List[Finding]:
+    def scan(self, path: Path, config: DataSecureConfig) -> list[Finding]:
+        findings, _ = self._scan_internal(path, config)
+        return findings
+
+    def scan_with_errors(
+        self, path: Path, config: DataSecureConfig
+    ) -> tuple[list[Finding], list[ScanError]]:
+        return self._scan_internal(path, config)
+
+    def _scan_internal(
+        self, path: Path, config: DataSecureConfig
+    ) -> tuple[list[Finding], list[ScanError]]:
         if not config.llm.enabled:
-            return []
+            return [], []
 
         try:
             st = path.stat()
-        except OSError:
-            return []
+        except OSError as exc:
+            return [], [
+                ScanError(
+                    category=self.category,
+                    file_path=str(path),
+                    message=f"Could not inspect file metadata ({type(exc).__name__}).",
+                )
+            ]
 
         if not stat.S_ISREG(st.st_mode):
-            return []
+            return [], []
 
         max_bytes = config.max_file_size_mb * 1024 * 1024
         if st.st_size > max_bytes:
@@ -67,56 +86,80 @@ class LLMScanner(BaseScanner):
                     remediation="Increase max_file_size_mb in .datasecure.yml or split configuration.",
                     is_heuristic=True,
                 )
-            ]
+            ], []
 
         try:
             content = path.read_text(encoding="utf-8", errors="replace")
-        except Exception as exc:
-            return [
-                Finding(
-                    id="DS-LLM-005",
-                    name="Error Reading LLM Configuration File",
-                    severity=Severity.LOW,
+        except OSError as exc:
+            return [], [
+                ScanError(
                     category=self.category,
                     file_path=str(path),
-                    explanation=f"Could not read file: {exc}",
-                    remediation="Verify file permissions and UTF-8 encoding.",
-                    is_heuristic=False,
+                    message=(
+                        f"Could not read LLM configuration file ({type(exc).__name__}). "
+                        "Verify file permissions and encoding."
+                    ),
                 )
             ]
 
-        findings: List[Finding] = []
-        seen: Set[Tuple[str, str]] = set()
+        findings: list[Finding] = []
+        seen: set[tuple[str, str]] = set()
 
         suffix = path.suffix.lower()
         is_env_file = path.name == ".env" or path.name.startswith(".env.")
 
         if is_env_file:
             self._scan_raw_secrets(content, path, config, findings, seen)
-            return findings
+            return findings, []
 
         if suffix == ".prompt":
             self._scan_raw_secrets(content, path, config, findings, seen)
             self._scan_prompt_text(content, path, findings, seen)
-            return findings
+            return findings, []
 
         # Structured YAML or JSON configuration
         parsed: Any = None
-        try:
-            if suffix == ".json":
+        if suffix == ".json":
+            try:
                 parsed = json.loads(content)
-            else:
+            except json.JSONDecodeError:
+                # Let DatasetScanner report malformed JSON; ignore here to avoid duplicate errors
+                return [], []
+        else:
+            try:
                 parsed = yaml.safe_load(content)
-        except Exception:
-            # Let DatasetScanner report malformed JSON; ignore non-LLM malformed files here
-            return []
+            except yaml.YAMLError as exc:
+                if self._raw_text_looks_like_llm_config(content):
+                    mark = getattr(exc, "problem_mark", None)
+                    loc = (
+                        f" at line {mark.line + 1}, column {mark.column + 1}"
+                        if mark is not None
+                        else ""
+                    )
+                    return [], [
+                        ScanError(
+                            category=self.category,
+                            file_path=str(path),
+                            message=f"Malformed YAML in LLM configuration file{loc}.",
+                        )
+                    ]
+                return [], []
 
         if not self._looks_like_llm_config(parsed):
-            return []
+            return [], []
 
         self._scan_raw_secrets(content, path, config, findings, seen)
         self._inspect_structured_config(parsed, path, findings, seen)
-        return findings
+        return findings, []
+
+    def _raw_text_looks_like_llm_config(self, content: str) -> bool:
+        """Conservatively check raw YAML text for LLM configuration indicator keys."""
+        for match in re.finditer(
+            r"^\s*(?:-\s*)?([A-Za-z0-9_.-]+)\s*:", content, re.MULTILINE
+        ):
+            if match.group(1).lower() in LLM_CONFIG_INDICATOR_KEYS:
+                return True
+        return False
 
     def _looks_like_llm_config(self, obj: Any) -> bool:
         """Check whether parsed YAML/JSON structure contains LLM or agent configuration keys."""
@@ -135,8 +178,8 @@ class LLMScanner(BaseScanner):
     def _record_unique(
         self,
         finding: Finding,
-        findings: List[Finding],
-        seen: Set[Tuple[str, str]],
+        findings: list[Finding],
+        seen: set[tuple[str, str]],
         dedup_key: str,
     ) -> None:
         key = (finding.id, dedup_key)
@@ -149,8 +192,8 @@ class LLMScanner(BaseScanner):
         content: str,
         path: Path,
         config: DataSecureConfig,
-        findings: List[Finding],
-        seen: Set[Tuple[str, str]],
+        findings: list[Finding],
+        seen: set[tuple[str, str]],
     ) -> None:
         """Check for hardcoded AI provider credentials inside LLM config or prompt files."""
         for line_idx, line in enumerate(content.splitlines(), start=1):
@@ -184,8 +227,8 @@ class LLMScanner(BaseScanner):
         self,
         content: str,
         path: Path,
-        findings: List[Finding],
-        seen: Set[Tuple[str, str]],
+        findings: list[Finding],
+        seen: set[tuple[str, str]],
     ) -> None:
         """Inspect raw .prompt template files for unvalidated user input placeholders."""
         for line_idx, line in enumerate(content.splitlines(), start=1):
@@ -218,8 +261,8 @@ class LLMScanner(BaseScanner):
         self,
         node: Any,
         path: Path,
-        findings: List[Finding],
-        seen: Set[Tuple[str, str]],
+        findings: list[Finding],
+        seen: set[tuple[str, str]],
         parent_key: str = "",
     ) -> None:
         """Recursively check structured LLM YAML/JSON configurations for safety issues."""
@@ -340,8 +383,8 @@ class LLMScanner(BaseScanner):
         key_name: str,
         text: str,
         path: Path,
-        findings: List[Finding],
-        seen: Set[Tuple[str, str]],
+        findings: list[Finding],
+        seen: set[tuple[str, str]],
     ) -> None:
         match = UNVALIDATED_PLACEHOLDER_PATTERN.search(text)
         if match:

@@ -1,6 +1,5 @@
 """Unit and integration tests for SourceCodeScanner and AST rules."""
 
-from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 

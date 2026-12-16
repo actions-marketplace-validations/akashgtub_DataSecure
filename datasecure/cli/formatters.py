@@ -106,9 +106,19 @@ def format_summary(result: ScanResult, use_color: bool = True) -> str:
             f"{blue}{s.low_count} Low{reset} | "
             f"{cyan}{s.info_count} Info{reset}"
         ),
+    ]
+    if result.scan_errors:
+        lines.append(f"{yellow}Scan errors ({len(result.scan_errors)}):{reset}")
+        for err in result.scan_errors:
+            lines.append(
+                f"  - [{_sanitize_terminal_text(err.category)}] "
+                f"{_sanitize_terminal_text(err.file_path)}: "
+                f"{_sanitize_terminal_text(err.message)}"
+            )
+    lines.extend([
         "=" * 60,
         "",
-    ]
+    ])
     return "\n".join(lines)
 
 

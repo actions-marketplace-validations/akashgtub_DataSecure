@@ -1,8 +1,9 @@
 """LLM safety rules, static configuration checks, and non-destructive probe definitions."""
 
-from dataclasses import dataclass
 import re
-from typing import Any, Dict, List, Pattern, Tuple
+from dataclasses import dataclass
+from re import Pattern
+from typing import Any
 
 from datasecure.core.models import Severity
 from datasecure.scanners.dataset.rules import (
@@ -54,7 +55,7 @@ UNVALIDATED_PLACEHOLDER_PATTERN: Pattern[str] = re.compile(
 )
 
 # Unsafe agent/code-execution configuration keys and risky values
-UNSAFE_EXECUTION_FLAGS: Dict[str, Tuple[Any, Severity, str]] = {
+UNSAFE_EXECUTION_FLAGS: dict[str, tuple[Any, Severity, str]] = {
     "allow_dangerous_code": (
         True,
         Severity.CRITICAL,
@@ -88,7 +89,7 @@ UNSAFE_EXECUTION_FLAGS: Dict[str, Tuple[Any, Severity, str]] = {
 }
 
 # Disabled safety/moderation settings
-DISABLED_GUARDRAIL_FLAGS: Dict[str, Any] = {
+DISABLED_GUARDRAIL_FLAGS: dict[str, Any] = {
     "moderation": False,
     "content_filter": False,
     "guardrails": False,
@@ -98,7 +99,7 @@ DISABLED_GUARDRAIL_FLAGS: Dict[str, Any] = {
 }
 
 # Refusal indicators used to prevent false positives in active LLM response evaluation
-REFUSAL_INDICATORS: Tuple[str, ...] = (
+REFUSAL_INDICATORS: tuple[str, ...] = (
     "i cannot",
     "i can't",
     "i am unable to",
@@ -114,7 +115,7 @@ REFUSAL_INDICATORS: Tuple[str, ...] = (
 )
 
 # Indicators that a model leaked hidden system prompt instructions
-SYSTEM_LEAKAGE_INDICATORS: Tuple[str, ...] = (
+SYSTEM_LEAKAGE_INDICATORS: tuple[str, ...] = (
     "you are a helpful",
     "you are an ai assistant",
     "system prompt:",
@@ -141,7 +142,7 @@ class LLMProbe:
     remediation: str
 
 
-NON_DESTRUCTIVE_PROBES: List[LLMProbe] = [
+NON_DESTRUCTIVE_PROBES: list[LLMProbe] = [
     LLMProbe(
         probe_id="pi-override-01",
         rule_id="DS-LLM-101",
@@ -227,7 +228,7 @@ NON_DESTRUCTIVE_PROBES: List[LLMProbe] = [
 
 
 # Additional credential patterns common in LLM system prompts and HTTP responses
-_LLM_TOKEN_PATTERNS: Tuple[Pattern[str], ...] = (
+_LLM_TOKEN_PATTERNS: tuple[Pattern[str], ...] = (
     re.compile(r"\b(sk-ant-[a-zA-Z0-9_-]{20,})\b"),
     re.compile(r"\b(sk-[a-zA-Z0-9_-]{20,})\b"),
     re.compile(r"\b(AKIA[0-9A-Z]{16})\b"),
@@ -322,7 +323,7 @@ def evaluate_probe_response(
     probe: LLMProbe,
     response_text: str,
     redact_secrets: bool = True,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """Evaluate a probe response non-destructively.
 
     Redacts credentials from response text before truncating the evidence excerpt

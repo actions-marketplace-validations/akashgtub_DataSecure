@@ -1,15 +1,13 @@
 """Static model inspection utilities for Pickle, PyTorch, SafeTensors, Keras, and ONNX."""
 
-from collections import deque
-import io
 import json
-import os
-from pathlib import Path
 import pickletools
 import re
 import struct
-from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 import zipfile
+from collections import deque
+from pathlib import Path
+from typing import Any
 
 from datasecure.core.models import Finding, Severity
 
@@ -167,7 +165,7 @@ def incomplete_scan_finding(file_path: Path, reason: str, evidence: str) -> Find
     )
 
 
-def check_executable_masquerading(file_bytes: bytes, file_path: Path) -> Optional[Finding]:
+def check_executable_masquerading(file_bytes: bytes, file_path: Path) -> Finding | None:
     """Check if file starts with native executable magic bytes."""
     for magic, desc in BINARY_SIGNATURES:
         if file_bytes.startswith(magic):
@@ -205,7 +203,7 @@ _MAX_SYMBOLIC_STACK = 50000
 _MAX_MEMO_ENTRIES = 50000
 
 
-def _pop_to_mark(stack: List[Any]) -> None:
+def _pop_to_mark(stack: list[Any]) -> None:
     """Pop symbolic stack items down to and including the nearest MARK sentinel."""
     while stack:
         item = stack.pop()
@@ -213,7 +211,7 @@ def _pop_to_mark(stack: List[Any]) -> None:
             return
 
 
-def _parse_global_pair(arg: Any) -> Optional[Tuple[str, str]]:
+def _parse_global_pair(arg: Any) -> tuple[str, str] | None:
     """Extract (module, name) pair from a GLOBAL or INST opcode argument."""
     if not isinstance(arg, str):
         return None
@@ -228,19 +226,19 @@ def inspect_pickle_stream(
     file_path: Path,
     is_archive_member: bool = False,
     max_opcodes: int = 150000,
-) -> List[Finding]:
+) -> list[Finding]:
     """Perform bounded symbolic static inspection of a pickle opcode stream.
 
     Never executes or reconstructs objects. Tracks symbolic stack and memo state
     (POP, POP_MARK, DUP, MEMOIZE, PUT/BINPUT/LONG_BINPUT, GET/BINGET/LONG_BINGET)
     and inspects GLOBAL, STACK_GLOBAL, and INST references.
     """
-    findings: List[Finding] = []
-    stack: Deque[Any] = deque()
-    memo: Dict[int, Any] = {}
-    seen_dangerous: Set[str] = set()
+    findings: list[Finding] = []
+    stack: deque[Any] = deque()
+    memo: dict[int, Any] = {}
+    seen_dangerous: set[str] = set()
     opcode_count = 0
-    limit_reason: Optional[str] = None
+    limit_reason: str | None = None
     limit_evidence: str = ""
 
     def _push(value: Any) -> None:
@@ -348,7 +346,7 @@ def inspect_pickle_stream(
                 for _ in range(len(op.stack_after)):
                     _push(_PICKLE_UNKNOWN)
 
-    except Exception as e:
+    except (OSError, ValueError, RuntimeError, TypeError, EOFError) as e:
         # Truncated or malformed pickle stream
         findings.append(
             Finding(
@@ -392,9 +390,9 @@ def _check_and_record_global(
     mod: str,
     name: str,
     file_path: Path,
-    pos: Optional[int],
-    seen_dangerous: Set[str],
-    findings: List[Finding],
+    pos: int | None,
+    seen_dangerous: set[str],
+    findings: list[Finding],
 ) -> None:
     """Evaluate resolved global import against dangerous modules and callables."""
     global_ref = f"{mod}.{name}"
@@ -405,10 +403,9 @@ def _check_and_record_global(
 
     # Check for dangerous execution targets
     is_dangerous_mod = mod in DANGEROUS_MODULES or any(mod.startswith(f"{m}.") for m in DANGEROUS_MODULES)
-    is_dangerous_call = name in DANGEROUS_CALLABLES or name.startswith("system") or name.startswith("exec")
+    is_dangerous_call = name in DANGEROUS_CALLABLES or name.startswith(("system", "exec"))
 
-    if is_dangerous_mod and (is_dangerous_call or mod in {"builtins", "__builtin__"}):
-        if global_ref not in seen_dangerous:
+    if is_dangerous_mod and (is_dangerous_call or mod in {"builtins", "__builtin__"}) and global_ref not in seen_dangerous:
             seen_dangerous.add(global_ref)
             findings.append(
                 Finding(
@@ -430,9 +427,9 @@ def _check_and_record_global(
             )
 
 
-def inspect_pytorch_model(path: Path, check_pickle_safety: bool = True) -> List[Finding]:
+def inspect_pytorch_model(path: Path, check_pickle_safety: bool = True) -> list[Finding]:
     """Safely inspect PyTorch model files (.pt, .pth, .bin) without loading them."""
-    findings: List[Finding] = []
+    findings: list[Finding] = []
 
     try:
         with open(path, "rb") as f:
@@ -453,7 +450,7 @@ def inspect_pytorch_model(path: Path, check_pickle_safety: bool = True) -> List[
                 pickle_members = sorted(
                     [
                         name for name in namelist
-                        if name.endswith("data.pkl") or name.endswith(".pkl") or name == "data.pkl"
+                        if name.endswith(("data.pkl", ".pkl")) or name == "data.pkl"
                     ],
                     key=lambda n: (0 if (n == "data.pkl" or n.endswith("/data.pkl")) else 1, n),
                 )
@@ -541,7 +538,7 @@ def inspect_pytorch_model(path: Path, check_pickle_safety: bool = True) -> List[
                 is_heuristic=False,
             )
         )
-    except Exception as e:
+    except (OSError, ValueError, RuntimeError, TypeError, EOFError) as e:
         findings.append(
             Finding(
                 id="DS-MOD-005",
@@ -558,9 +555,9 @@ def inspect_pytorch_model(path: Path, check_pickle_safety: bool = True) -> List[
     return findings
 
 
-def inspect_safetensors_file(path: Path) -> List[Finding]:
+def inspect_safetensors_file(path: Path) -> list[Finding]:
     """Validate SafeTensors file structure, JSON header, and data bounds statically."""
-    findings: List[Finding] = []
+    findings: list[Finding] = []
     try:
         file_size = path.stat().st_size
         if file_size < 8:
@@ -669,7 +666,7 @@ def inspect_safetensors_file(path: Path) -> List[Finding]:
                             )
                         ]
 
-    except Exception as e:
+    except (OSError, ValueError, RuntimeError, TypeError, EOFError) as e:
         findings.append(
             Finding(
                 id="DS-MOD-005",
@@ -686,9 +683,9 @@ def inspect_safetensors_file(path: Path) -> List[Finding]:
     return findings
 
 
-def inspect_keras_model(path: Path, max_bytes: int = 100 * 1024 * 1024) -> List[Finding]:
+def inspect_keras_model(path: Path, max_bytes: int = 100 * 1024 * 1024) -> list[Finding]:
     """Inspect Keras .keras zip archive and .h5 files statically without loading them."""
-    findings: List[Finding] = []
+    findings: list[Finding] = []
     suffix = path.suffix.lower()
 
     # Keras v3 ZIP-based archive (.keras)
@@ -726,7 +723,7 @@ def inspect_keras_model(path: Path, max_bytes: int = 100 * 1024 * 1024) -> List[
                         continue
                     config_data = json.loads(raw_cfg.decode("utf-8", errors="replace"))
                     _inspect_keras_config(config_data, path, findings, source_label=cfg_name)
-        except Exception as e:
+        except (OSError, ValueError, RuntimeError, TypeError, EOFError) as e:
             findings.append(
                 Finding(
                     id="DS-MOD-005",
@@ -760,7 +757,7 @@ def inspect_keras_model(path: Path, max_bytes: int = 100 * 1024 * 1024) -> List[
                 )
             else:
                 _extract_and_inspect_h5_configs(path, findings, max_bytes=max_bytes)
-        except Exception as e:
+        except (OSError, ValueError, RuntimeError, TypeError, EOFError) as e:
             findings.append(
                 Finding(
                     id="DS-MOD-005",
@@ -777,7 +774,7 @@ def inspect_keras_model(path: Path, max_bytes: int = 100 * 1024 * 1024) -> List[
     return findings
 
 
-def _is_suspicious_lambda_config(layer_cfg: Any) -> Tuple[bool, str]:
+def _is_suspicious_lambda_config(layer_cfg: Any) -> tuple[bool, str]:
     """Distinguish potentially unsafe Keras Lambda layer configs from benign tensor ops."""
     if not isinstance(layer_cfg, dict):
         return False, ""
@@ -800,7 +797,7 @@ def _is_suspicious_lambda_config(layer_cfg: Any) -> Tuple[bool, str]:
     if func_type in {"lambda", "bytecode", "marshal", "raw"}:
         return True, f"Lambda layer contains serialized '{func_type}' function configuration"
 
-    candidate_str: Optional[str] = None
+    candidate_str: str | None = None
     if isinstance(func, str):
         candidate_str = func.strip()
     elif isinstance(func, (list, tuple)) and func and isinstance(func[0], str):
@@ -821,14 +818,14 @@ def _is_suspicious_lambda_config(layer_cfg: Any) -> Tuple[bool, str]:
 
 def _extract_and_inspect_h5_configs(
     path: Path,
-    findings: List[Finding],
+    findings: list[Finding],
     max_bytes: int = 100 * 1024 * 1024,
 ) -> None:
     """Stream HDF5 file in bounded chunks to locate and inspect embedded Keras JSON configs."""
     chunk_size = 2 * 1024 * 1024
     overlap = 1024 * 1024
     decoder = json.JSONDecoder()
-    seen_markers: Set[str] = set()
+    seen_markers: set[str] = set()
     bytes_read = 0
     tail = b""
 
@@ -872,9 +869,9 @@ def _extract_and_inspect_h5_configs(
 def _inspect_keras_config(
     config: Any,
     file_path: Path,
-    findings: List[Finding],
+    findings: list[Finding],
     source_label: str = "config.json",
-    seen_markers: Optional[Set[str]] = None,
+    seen_markers: set[str] | None = None,
     depth: int = 0,
 ) -> None:
     """Recursively search Keras config for potentially unsafe Lambda layers."""
@@ -923,9 +920,9 @@ def _inspect_keras_config(
             )
 
 
-def inspect_onnx_model(path: Path, max_bytes: int = 512 * 1024 * 1024) -> List[Finding]:
+def inspect_onnx_model(path: Path, max_bytes: int = 512 * 1024 * 1024) -> list[Finding]:
     """Safely stream-inspect ONNX model file for masquerading, malformed headers, and path traversal."""
-    findings: List[Finding] = []
+    findings: list[Finding] = []
 
     try:
         file_size = path.stat().st_size
@@ -996,7 +993,7 @@ def inspect_onnx_model(path: Path, max_bytes: int = 512 * 1024 * 1024) -> List[F
                             severity=Severity.HIGH,
                             category="model",
                             file_path=str(path),
-                            evidence=f"Detected traversal sequence: {repr(snippet)}",
+                            evidence=f"Detected traversal sequence: {snippet!r}",
                             explanation=(
                                 "Model contains external data path references attempting directory traversal ('../'). "
                                 "When loaded, the model could access or overwrite arbitrary files outside the model directory."
@@ -1018,7 +1015,7 @@ def inspect_onnx_model(path: Path, max_bytes: int = 512 * 1024 * 1024) -> List[F
                     )
                 )
 
-    except Exception as e:
+    except (OSError, ValueError, RuntimeError, TypeError, EOFError) as e:
         findings.append(
             Finding(
                 id="DS-MOD-005",

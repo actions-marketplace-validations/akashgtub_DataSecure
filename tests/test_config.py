@@ -1,6 +1,5 @@
 """Unit tests for configuration models and loader."""
 
-from pathlib import Path
 import pytest
 import yaml
 

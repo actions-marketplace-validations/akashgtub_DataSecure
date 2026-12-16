@@ -1,12 +1,11 @@
 """Scanning engine orchestrator for DataSecure."""
 
-from pathlib import Path
 import time
-from typing import List, Optional
+from pathlib import Path
 
 from datasecure.configuration.config import DataSecureConfig
 from datasecure.core.exceptions import InvalidTargetError
-from datasecure.core.models import Finding, ScanResult, ScanSummary
+from datasecure.core.models import Finding, ScanError, ScanResult, ScanSummary
 from datasecure.scanners.base import BaseScanner
 from datasecure.scanners.dataset.scanner import DatasetScanner
 from datasecure.scanners.llm.prober import LLMProbeRunner
@@ -20,10 +19,10 @@ class ScanEngine:
 
     def __init__(
         self,
-        scanners: Optional[List[BaseScanner]] = None,
-        llm_prober: Optional[LLMProbeRunner] = None,
+        scanners: list[BaseScanner] | None = None,
+        llm_prober: LLMProbeRunner | None = None,
     ):
-        self.scanners: List[BaseScanner] = (
+        self.scanners: list[BaseScanner] = (
             scanners
             if scanners is not None
             else [
@@ -43,11 +42,12 @@ class ScanEngine:
         self,
         target_path: Path,
         config: DataSecureConfig,
-        category: Optional[str] = None,
+        category: str | None = None,
     ) -> ScanResult:
         """Scan a file or directory using registered scanners."""
         start_time = time.time()
-        findings: List[Finding] = []
+        findings: list[Finding] = []
+        scan_errors: list[ScanError] = []
         scanned_count = 0
 
         target = Path(target_path).resolve()
@@ -62,7 +62,9 @@ class ScanEngine:
             matched = False
             for scanner in active_scanners:
                 if scanner.can_scan(target):
-                    findings.extend(scanner.scan(target, config))
+                    scanner_findings, scanner_errors = scanner.scan_with_errors(target, config)
+                    findings.extend(scanner_findings)
+                    scan_errors.extend(scanner_errors)
                     matched = True
             if matched:
                 scanned_count = 1
@@ -89,7 +91,9 @@ class ScanEngine:
                     matched = False
                     for scanner in active_scanners:
                         if scanner.can_scan(file_path):
-                            findings.extend(scanner.scan(file_path, config))
+                            scanner_findings, scanner_errors = scanner.scan_with_errors(file_path, config)
+                            findings.extend(scanner_findings)
+                            scan_errors.extend(scanner_errors)
                             matched = True
                     if matched:
                         scanned_count += 1
@@ -103,6 +107,7 @@ class ScanEngine:
         return ScanResult(
             project_path=str(target),
             findings=findings,
+            scan_errors=scan_errors,
             summary=summary,
         )
 
